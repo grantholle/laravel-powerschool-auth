@@ -27,6 +27,8 @@ return [
 
     'client_secret' => env('POWERSCHOOL_CLIENT_SECRET'),
 
+    'oidc_signing_algorithm' => env('POWERSCHOOL_OIDC_SIGNING_ALGORITHM', 'RS256'),
+
     /*
     |--------------------------------------------------------------------------
     | User Configuration
