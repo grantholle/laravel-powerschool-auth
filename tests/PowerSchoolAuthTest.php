@@ -7,10 +7,8 @@ use GrantHolle\PowerSchool\Auth\Exceptions\OidcException;
 use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
 use GrantHolle\PowerSchool\Auth\OidcIdTokenValidator;
 use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOidc;
-use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOpenId;
 use GrantHolle\PowerSchool\Auth\UserFactory;
 use Illuminate\Auth\GenericUser;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -798,66 +796,9 @@ class PowerSchoolAuthTest extends TestCase
             $this->assertGuest();
         }
     }
-
-    public function test_openid_login_decodes_the_exchanged_data(): void
-    {
-        config(['powerschool-auth.guardian.identifying_attributes' => ['openid_claimed_id' => 'powerschool_id']]);
-        $controller = new TestOpenIdController;
-
-        $response = $controller->login($this->request([
-            'openid_claimed_id' => 'https://school.test/oid/guardian/1',
-            'openid_ext1_value_usertype' => 'guardian',
-            'openid_ext1_value_studentids' => '{"id":"[1,2]"}',
-            'openid_ext1_value_adminSchools' => '[100]',
-        ]));
-
-        $this->assertInstanceOf(RedirectResponse::class, $response);
-        $this->assertSame(url('/home'), $response->getTargetUrl());
-        $this->assertSame('https://school.test/oid/guardian/1', data_get(auth()->user(), 'powerschool_id'));
-        $this->assertSame([1, 2], $controller->data?->get('studentids'));
-        $this->assertSame([100], $controller->data->get('adminSchools'));
-    }
 }
 
 class TestOidcController
 {
     use AuthenticatesUsingPowerSchoolWithOidc;
-}
-
-class TestOpenIdController
-{
-    use AuthenticatesUsingPowerSchoolWithOpenId;
-
-    /** @var Collection<string, mixed>|null */
-    public ?Collection $data = null;
-
-    protected function authVerified(Request $request): bool
-    {
-        return true;
-    }
-
-    /**
-     * @param Collection<string, mixed> $data
-     */
-    protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
-    {
-        $this->data = $data;
-
-        return null;
-    }
-}
-
-class TestGuardian extends GenericUser
-{
-    public static int $lookups = 0;
-
-    /**
-     * @param array<string, mixed> $attributes
-     */
-    public static function firstOrNew(array $attributes): self
-    {
-        self::$lookups++;
-
-        return new self(['id' => 1, 'password' => '', 'remember_token' => null] + $attributes);
-    }
 }
