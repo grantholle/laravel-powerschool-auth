@@ -10,6 +10,7 @@
         "ext-libxml": "*",
         "ext-openssl": "*",
         "firebase/php-jwt": "^6.4|^7.0",
+        "grantholle/pear-net-url2": "^4.0.1",
         "grantholle/pear-openid": "^2.0",
         "illuminate/support": "^8.0|^9.0|^10.0|^11.0|^12.0|^13.0",
         "illuminate/http": "^8.0|^9.0|^10.0|^11.0|^12.0|^13.0",
