@@ -4,12 +4,15 @@ namespace Tests;
 
 use Firebase\JWT\JWT;
 use GrantHolle\PowerSchool\Auth\Exceptions\OidcException;
+use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
+use GrantHolle\PowerSchool\Auth\OidcIdTokenValidator;
 use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOidc;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use OpenSSLAsymmetricKey;
 use Orchestra\Testbench\TestCase;
 
@@ -288,7 +291,7 @@ class PowerSchoolAuthTest extends TestCase
             ['nonce' => null],
             ['nonce' => []],
             ['persona' => []],
-            ['usertype' => null],
+            ['usertype' => 42],
         ];
         $sequence = Http::sequence();
         foreach ($cases as $case) {
@@ -311,7 +314,6 @@ class PowerSchoolAuthTest extends TestCase
 
     public function test_rs512_sign_in_accepts_a_key_without_an_algorithm(): void
     {
-        config(['powerschool-auth.oidc_signing_algorithm' => 'RS512']);
         $this->fakeProvider(algorithm: 'RS512');
         $query = $this->beginLogin();
 
@@ -323,7 +325,6 @@ class PowerSchoolAuthTest extends TestCase
 
     public function test_rs512_requires_matching_tokens_and_signing_keys(): void
     {
-        config(['powerschool-auth.oidc_signing_algorithm' => 'RS512']);
         $claims = $this->claims('nonce');
         $rs256 = JWT::encode($claims, $this->signingKey(), 'RS256', 'current');
         $rs512 = JWT::encode($claims, $this->signingKey(), 'RS512', 'current');
@@ -332,10 +333,10 @@ class PowerSchoolAuthTest extends TestCase
         Http::fake([
             'school.test/token' => Http::sequence()
                 ->push(['id_token' => $rs256])
-                ->push(['id_token' => $rs256])
+                ->push(['id_token' => $rs512])
                 ->push(['id_token' => $rs512]),
             'school.test/keys' => Http::sequence()
-                ->push(['keys' => [$key]])
+                ->push(['keys' => [['alg' => 'RS512'] + $key]])
                 ->push(['keys' => [['alg' => 'RS256'] + $key]])
                 ->push(['keys' => [['alg' => 'RS512'] + $key]]),
             '*' => Http::response($this->discovery()),
@@ -348,36 +349,182 @@ class PowerSchoolAuthTest extends TestCase
         $this->assertAuthenticated();
     }
 
-    public function test_discovery_must_advertise_the_configured_algorithm(): void
+    public function test_rs256_and_rs512_work_without_configuration_or_algorithm_metadata(): void
     {
-        config(['powerschool-auth.oidc_signing_algorithm' => 'RS512']);
-        Http::fake(['*' => Http::response([
-            'id_token_signing_alg_values_supported' => ['RS256'],
-        ] + $this->discovery())]);
+        $claims = $this->claims('nonce');
+        $tokens = Http::sequence();
+        $keys = Http::sequence();
+        $metadata = $this->discovery();
+        unset($metadata['id_token_signing_alg_values_supported']);
+        Http::fake([
+            'school.test/token' => $tokens,
+            'school.test/keys' => $keys,
+            '*' => Http::response($metadata),
+        ]);
 
-        $this->assertFailedExchange();
-        Http::assertSentCount(1);
+        foreach (['RS256', 'RS512'] as $algorithm) {
+            $tokens->push(['id_token' => JWT::encode($claims, $this->signingKey(), $algorithm, 'current')]);
+            $keys->push(['keys' => [$this->publicKey()]]);
+            session()->put(['ps_oidc_state' => 'pending', 'ps_oidc_nonce' => 'nonce']);
+            $this->controller->login($this->request(['state' => 'pending', 'code' => 'test-code']));
+            $this->assertAuthenticated();
+            auth()->logout();
+        }
     }
 
-    public function test_invalid_algorithm_configuration_stops_before_discovery(): void
+    public function test_invalid_headers_are_rejected_before_key_lookup(): void
     {
         Http::fake();
-        foreach (['none', 'HS256', 'RS384', '', null, ['RS256', 'RS512']] as $algorithm) {
-            config(['powerschool-auth.oidc_signing_algorithm' => $algorithm]);
-            $this->assertFailedExchange();
+        $validator = $this->validator();
+        foreach ([
+            ['alg' => 'none'], ['alg' => 'HS256'], ['alg' => 'RS384'], ['alg' => []],
+            ['kid' => ''], ['kid' => 123], ['crit' => null], ['crit' => ['extension']],
+        ] as $header) {
+            $encoded = JWT::urlsafeB64Encode(json_encode($header + ['alg' => 'RS256', 'kid' => 'current']));
+            try {
+                $validator->validate($encoded.'.e30.signature', 'https://school.test/keys', 'nonce');
+                $this->fail('Expected invalid header.');
+            } catch (OidcException $e) {
+                $this->assertSame('Invalid PowerSchool ID token.', $e->getMessage());
+            }
         }
 
         Http::assertNothingSent();
     }
 
-    public function test_a_legacy_config_does_not_switch_algorithms_to_match_discovery(): void
+    private function validator(): OidcIdTokenValidator
     {
-        Http::fake(['*' => Http::response([
-            'id_token_signing_alg_values_supported' => ['RS512'],
-        ] + $this->discovery())]);
+        return new OidcIdTokenValidator('https://school.test/oauth2/', 'test-client');
+    }
+
+    public function test_small_rsa_keys_are_rejected_before_signature_verification(): void
+    {
+        $small = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 1024]);
+        Http::fake(['school.test/keys' => Http::response(['keys' => [$this->publicKey('current', $small)]])]);
+        $token = JWT::encode($this->claims('nonce'), $this->signingKey(), 'RS256', 'current');
 
         $this->expectException(OidcException::class);
-        $this->controller->authenticate($this->request());
+        $this->expectExceptionMessage('Invalid PowerSchool signing keys.');
+        $this->validator()->validate($token, 'https://school.test/keys', 'nonce');
+    }
+
+    public function test_clock_skew_applies_only_to_issued_and_not_before_and_leeway_is_restored(): void
+    {
+        Http::fake(['school.test/keys' => Http::response(['keys' => [$this->publicKey()]])]);
+        $validator = $this->validator();
+        $key = $this->signingKey();
+        $previous = JWT::$leeway;
+        try {
+            JWT::$leeway = 42;
+            $now = time();
+            foreach ([['iat' => $now + 10], ['nbf' => $now + 10], ['iat' => $now + 5, 'nbf' => $now + 5]] as $dates) {
+                $token = JWT::encode($dates + $this->claims('nonce'), $key, 'RS512', 'current');
+                $this->assertSame('parent', $validator->validate($token, 'https://school.test/keys', 'nonce')->get('persona'));
+                $this->assertSame(42, JWT::$leeway);
+            }
+            foreach ([['iat' => $now + 20], ['nbf' => $now + 20], ['iat' => $now + 20, 'nbf' => $now], ['exp' => $now]] as $dates) {
+                $token = JWT::encode($dates + $this->claims('nonce'), $key, 'RS512', 'current');
+                try {
+                    $validator->validate($token, 'https://school.test/keys', 'nonce');
+                    $this->fail('Expected invalid token dates.');
+                } catch (OidcException $e) {
+                    $this->assertSame(42, JWT::$leeway);
+                }
+            }
+        } finally {
+            JWT::$leeway = $previous;
+        }
+    }
+
+    public function test_missing_user_type_still_uses_the_factory_exception(): void
+    {
+        $claims = $this->claims('nonce');
+        unset($claims['persona']);
+        $token = JWT::encode($claims, $this->signingKey(), 'RS512', 'current');
+        Http::fake([
+            'school.test/token' => Http::response(['id_token' => $token]),
+            'school.test/keys' => Http::response(['keys' => [$this->publicKey()]]),
+            '*' => Http::response($this->discovery()),
+        ]);
+
+        session()->put(['ps_oidc_state' => 'pending', 'ps_oidc_nonce' => 'nonce']);
+        $this->expectException(UnableToDetectUserTypeException::class);
+        $this->controller->login($this->request(['state' => 'pending', 'code' => 'test-code']));
+    }
+
+    public function test_provider_failures_are_reported_once_with_sanitized_context(): void
+    {
+        $responses = Http::sequence()
+            ->push(['error' => 'invalid_grant', 'error_description' => 'Authorization code expired.'], 400)
+            ->push([
+                'error' => 'invalid_client',
+                'error_description' => 'Rejected test-code test-secret test-access',
+                'access_token' => 'test-access',
+                'other' => 'private details',
+            ], 401);
+        Http::fake(['school.test/token' => $responses, '*' => Http::response($this->discovery())]);
+        Log::shouldReceive('log')->once()->with('warning', 'PowerSchool could not complete sign-in. Please try logging in again.', [
+            'http_status' => 400, 'error' => 'invalid_grant', 'error_description' => 'Authorization code expired.',
+        ]);
+        Log::shouldReceive('log')->once()->with('error', 'PowerSchool could not complete sign-in. Please try logging in again.', [
+            'http_status' => 401, 'error' => 'invalid_client', 'error_description' => 'Rejected [redacted] [redacted] [redacted]',
+        ]);
+        Log::shouldReceive('log')->once()->with('warning', 'Invalid authorization response. Please try logging in again.', [
+            'error' => 'access_denied', 'error_description' => 'Rejected [redacted]',
+        ]);
+
+        foreach ([[], [], [
+            'error' => 'access_denied',
+            'error_description' => 'Rejected test-access',
+            'access_token' => 'test-access',
+        ]] as $args) {
+            session()->put(['ps_oidc_state' => 'pending', 'ps_oidc_nonce' => 'nonce']);
+            try {
+                $this->controller->login($this->request($args + ['state' => 'pending', 'code' => 'test-code']));
+                $this->fail('Expected a failed login.');
+            } catch (OidcException $e) {
+                $this->assertStringNotContainsString('test-secret', $e->getMessage());
+                report($e);
+            }
+        }
+    }
+
+    public function test_expired_tokens_are_warnings_and_unavailable_keys_are_errors(): void
+    {
+        $claims = ['exp' => time() - 1] + $this->claims('nonce');
+        $token = JWT::encode($claims, $this->signingKey(), 'RS256', 'current');
+        Http::fake(['school.test/keys' => Http::sequence()
+            ->push(['keys' => [$this->publicKey()]])
+            ->push(['error' => 'temporarily_unavailable', 'error_description' => 'Try again later.'], 503),
+        ]);
+        Log::shouldReceive('log')->once()->with('warning', 'Invalid PowerSchool ID token.', ['reason' => 'expired']);
+        Log::shouldReceive('log')->once()->with('error', 'Invalid PowerSchool signing keys.', [
+            'http_status' => 503, 'error' => 'temporarily_unavailable', 'error_description' => 'Try again later.',
+        ]);
+
+        foreach (['expired token', 'unavailable keys'] as $failure) {
+            try {
+                $this->validator()->validate($token, 'https://school.test/keys', 'nonce');
+                $this->fail('Expected a failure for '.$failure);
+            } catch (OidcException $e) {
+                report($e);
+            }
+        }
+    }
+
+    public function test_connection_failure_keeps_the_cause_without_logging_private_details(): void
+    {
+        $cause = new ConnectionException('private details');
+        Http::fake(fn () => throw $cause);
+        Log::shouldReceive('log')->once()->with('error', 'Unable to contact PowerSchool.', ['cause' => ConnectionException::class]);
+
+        try {
+            $this->beginLogin();
+            $this->fail('Expected discovery to fail.');
+        } catch (OidcException $e) {
+            $this->assertSame($cause, $e->getPrevious());
+            report($e);
+        }
     }
 
     public function test_untrusted_signatures_never_reach_account_lookup(): void
@@ -388,7 +535,7 @@ class PowerSchoolAuthTest extends TestCase
             JWT::encode($claims, $other, 'RS256', 'current'),
             JWT::encode($claims, $this->signingKey(), 'RS256', 'unknown'),
             JWT::encode($claims, $this->signingKey(), 'RS256'),
-            JWT::encode($claims, $this->signingKey(), 'RS512', 'current'),
+            JWT::encode($claims, $other, 'RS512', 'current'),
             JWT::encode($claims, random_bytes(32), 'HS256', 'current'),
         ];
 
@@ -487,7 +634,7 @@ class PowerSchoolAuthTest extends TestCase
             ['token_endpoint' => 'https://different.test/token'],
             ['jwks_uri' => 'https://different.test/keys'],
             ['jwks_uri' => null],
-            ['id_token_signing_alg_values_supported' => ['HS256']],
+            ['authorization_endpoint' => 'https://different.test/authorize'],
         ];
         $sequence = Http::sequence();
         foreach ($cases as $case) {
@@ -586,6 +733,6 @@ class TestGuardian extends GenericUser
     {
         self::$lookups++;
 
-        return new self(['id' => 1, 'password' => ''] + $attributes);
+        return new self(['id' => 1, 'password' => '', 'remember_token' => null] + $attributes);
     }
 }

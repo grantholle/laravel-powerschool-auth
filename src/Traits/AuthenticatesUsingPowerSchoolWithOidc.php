@@ -4,7 +4,6 @@ namespace GrantHolle\PowerSchool\Auth\Traits;
 
 use GrantHolle\PowerSchool\Auth\Exceptions\OidcException;
 use GrantHolle\PowerSchool\Auth\OidcIdTokenValidator;
-use GrantHolle\PowerSchool\Auth\OidcSigningAlgorithm;
 use GrantHolle\PowerSchool\Auth\UserFactory;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Client\ConnectionException;
@@ -56,28 +55,31 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         try {
             $discovery = Http::withOptions(['allow_redirects' => false])
                 ->get($server.'/oauth2/.well-known/openid-configuration');
-        } catch (ConnectionException) {
-            throw new OidcException('Unable to contact PowerSchool.');
+        } catch (ConnectionException $e) {
+            throw new OidcException('Unable to contact PowerSchool.', previous: $e);
         }
 
         $response = $discovery->json();
-        if (!$discovery->successful() || !is_array($response)) {
-            throw new OidcException('Invalid PowerSchool discovery response.');
+        if (!$discovery->successful() || !is_array($response) || array_key_exists('error', $response)) {
+            throw OidcException::provider(
+                'Invalid PowerSchool discovery response.',
+                is_array($response) ? $response : [],
+                $discovery->status(),
+                loginResponse: false,
+            );
         }
 
         return is_null($key) ? $response : ($response[$key] ?? null);
     }
 
-    private function validatedOidcConfiguration(OidcSigningAlgorithm $algorithm): array
+    private function validatedOidcConfiguration(): array
     {
         $server = $this->oidcServer();
         $response = $this->getOidcConfiguration();
         $issuer = $server.'/oauth2';
-        $algorithms = $response['id_token_signing_alg_values_supported'] ?? null;
         if (
             !is_array($response) ||
-            !in_array($response['issuer'] ?? null, [$issuer, $issuer.'/'], true) ||
-            !is_array($algorithms) || !in_array($algorithm->value, $algorithms, true)
+            !in_array($response['issuer'] ?? null, [$issuer, $issuer.'/'], true)
         ) {
             throw new OidcException('Invalid PowerSchool discovery response.');
         }
@@ -142,7 +144,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
      */
     public function authenticate(Request $request)
     {
-        $configuration = $this->validatedOidcConfiguration(OidcSigningAlgorithm::configured());
+        $configuration = $this->validatedOidcConfiguration();
         $scopes = $this->getScope($configuration);
         if (!in_array('openid', $scopes, true) || array_filter($scopes, 'is_string') !== $scopes) {
             throw new OidcException('Invalid PowerSchool scopes.');
@@ -193,11 +195,19 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         $nonce = $request->session()->pull('ps_oidc_nonce');
         $code = $request->input('code');
 
+        if ($request->has('error')) {
+            throw OidcException::provider(
+                'Invalid authorization response. Please try logging in again.',
+                $request->only(['error', 'error_description', 'access_token', 'refresh_token', 'id_token']),
+                sensitive: [$code, $this->getClientSecret(), $state, $nonce],
+            );
+        }
+
         if (
-            !is_string($nonce) || $nonce === '' || $request->has('error') ||
+            !is_string($nonce) || $nonce === '' ||
             !is_string($code) || trim($code) === ''
         ) {
-            throw new OidcException('Invalid authorization response. Please try logging in again.');
+            throw new OidcException('Invalid authorization response. Please try logging in again.', level: 'warning');
         }
 
         $params = [
@@ -208,22 +218,26 @@ trait AuthenticatesUsingPowerSchoolWithOidc
             'client_secret' => $this->getClientSecret(),
         ];
 
-        $algorithm = OidcSigningAlgorithm::configured();
-        $configuration = $this->validatedOidcConfiguration($algorithm);
+        $configuration = $this->validatedOidcConfiguration();
 
         try {
             $response = Http::withOptions(['allow_redirects' => false])
                 ->asForm()->post($configuration['token_endpoint'], $params);
-        } catch (ConnectionException) {
-            throw new OidcException('Unable to contact PowerSchool.');
+        } catch (ConnectionException $e) {
+            throw new OidcException('Unable to contact PowerSchool.', previous: $e);
         }
 
         $tokens = $response->json();
         if (!$response->successful() || !is_array($tokens) || array_key_exists('error', $tokens)) {
-            throw new OidcException('PowerSchool could not complete sign-in. Please try logging in again.');
+            throw OidcException::provider(
+                'PowerSchool could not complete sign-in. Please try logging in again.',
+                is_array($tokens) ? $tokens : [],
+                $response->status(),
+                [$code, $params['client_secret'], $state, $nonce],
+            );
         }
 
-        $validator = new OidcIdTokenValidator($configuration['issuer'], $this->getClientId(), $algorithm);
+        $validator = new OidcIdTokenValidator($configuration['issuer'], $this->getClientId());
         $data = $validator->validate($tokens['id_token'] ?? null, $configuration['jwks_uri'], $nonce);
 
         $config = config('powerschool-auth');

@@ -242,14 +242,6 @@ POWERSCHOOL_CLIENT_SECRET=
 
 You will notice that these are shared with the [grantholle/powerschool-api](https://github.com/grantholle/powerschool-api) to avoid duplication.
 
-Choose the ID token signing algorithm registered for your application. The default is `RS256`. For a client that uses `RS512`, set `POWERSCHOOL_OIDC_SIGNING_ALGORITHM=RS512` in your application's `.env`. If you previously published the config, add this entry to `config/powerschool-auth.php` alongside `client_id` and `client_secret`.
-
-```php
-'oidc_signing_algorithm' => env('POWERSCHOOL_OIDC_SIGNING_ALGORITHM', 'RS256'),
-```
-
-Only the configured algorithm is accepted. Discovery must list it, the ID token must use it, and any algorithm specified by the signing key must match. If the key omits its algorithm, the configured value applies.
-
 Next, we'll need to create another controller:
 
 ```
