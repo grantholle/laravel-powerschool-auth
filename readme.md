@@ -111,6 +111,8 @@ Use the [PowerSchool documentation](https://support.powerschool.com/developer/#/
 
 ### OpenID 2.0
 
+OpenID 2.0 also needs the address of your PowerSchool server. Set `POWERSCHOOL_ADDRESS` in your `.env`, or override `getPowerSchoolUrl()` in the controller if you keep it elsewhere. Sign-ins from any other server are refused, so the scheme, host and port must be the ones PowerSchool uses. User data that PowerSchool did not sign is ignored.
+
 First, let's make the OpenID 2.0 authentication controller:
 
 ```
@@ -155,6 +157,14 @@ class PowerSchoolOpenIdLoginController extends Controller
 {
     use AuthenticatesUsingPowerSchoolWithOpenId;
     
+    /**
+     * The only PowerSchool server whose sign-ins are accepted
+     */
+    protected function getPowerSchoolUrl(): string
+    {
+        return config('powerschool-auth.server_address');
+    }
+
      /**
      * This will get the route to the `login` function after
      * the authentication request has been sent to PowerSchool

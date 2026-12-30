@@ -7,7 +7,6 @@ use GrantHolle\PowerSchool\Auth\Exceptions\OidcException;
 use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
 use GrantHolle\PowerSchool\Auth\OidcIdTokenValidator;
 use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOidc;
-use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
@@ -722,17 +721,5 @@ class PowerSchoolAuthTest extends TestCase
             $this->assertSame('Invalid nonce. Please try logging in again.', $e->getMessage());
             $this->assertGuest();
         }
-    }
-}
-
-class TestGuardian extends GenericUser
-{
-    public static int $lookups = 0;
-
-    public static function firstOrNew(array $attributes): self
-    {
-        self::$lookups++;
-
-        return new self(['id' => 1, 'password' => '', 'remember_token' => null] + $attributes);
     }
 }
