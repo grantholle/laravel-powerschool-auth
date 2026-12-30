@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://archboard.io"><img src="https://archboard.io/readme-banner.png" alt="Archboard" width="100%"></a>
+</p>
+
 # Laravel PowerSchool Auth
 
 Use PowerSchool as an identity provider for your Laravel app, supporting the original OpenID 2.0 implementation, as well as OpenID Connect that was introduced in PowerSchool 20.11.
