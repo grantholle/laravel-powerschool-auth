@@ -1,8 +1,34 @@
+<p align="center">
+  <a href="https://archboard.io"><img src="https://archboard.io/readme-banner-tagline.webp" alt="Archboard" width="100%"></a>
+</p>
+
 # Laravel PowerSchool Auth
 
 Use PowerSchool as an identity provider for your Laravel app, supporting the original OpenID 2.0 implementation, as well as OpenID Connect that was introduced in PowerSchool 20.11.
 
 OpenID 2.0 are links that are within PowerSchool that are sent to your application to perform a data exchange. It can only be performed from PowerSchool to your app. OpenID Connect is a way for users to authenticate against PowerSchool directly from your application and provides a better user experience overall. 
+
+## Requirements
+
+- PHP 8.5+
+- Laravel 12 or 13
+
+For older versions of PHP or Laravel, require an earlier version of this package:
+
+| Package | PHP    | Laravel |
+|---------|--------|---------|
+| `^4.0`  | 8.5+   | 12 - 13 |
+| `^3.4`  | 8.2+   | 8 - 13  |
+| `^3.1`  | 8.1+   | 8 - 11  |
+| `^2.2`  | 8.0+   | 8 - 9   |
+| `~2.0.0` | 7.x  | 7 - 8   |
+| `^1.3`  | 7.x    | 6 - 8   |
+
+For example, on PHP 8.2 to 8.4:
+
+```
+composer require grantholle/laravel-powerschool-auth:^3.4
+```
 
 ## Installation
 

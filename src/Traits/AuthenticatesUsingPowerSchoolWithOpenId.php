@@ -4,7 +4,10 @@ namespace GrantHolle\PowerSchool\Auth\Traits;
 
 use GrantHolle\PowerSchool\Auth\Exceptions\ConfigurationException;
 use GrantHolle\PowerSchool\Auth\UserFactory;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Pear\Net\Url2;
@@ -22,11 +25,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
     protected function getRedirectToRoute(string $userType): string
     {
-        $config = config("powerschool-auth.{$userType}");
-
-        return isset($config['redirectTo']) && !empty($config['redirectTo'])
-            ? $config['redirectTo']
-            : '/home';
+        return config("powerschool-auth.{$userType}.redirectTo") ?: '/home';
     }
 
     protected function remember(): bool
@@ -37,11 +36,9 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Receives the SSO request and requests data from PS
      *
-     * @param \Illuminate\Http\Request $request
-     * @return \Illuminate\Http\RedirectResponse
      * @throws \Exception
      */
-    public function authenticate(Request $request)
+    public function authenticate(Request $request): RedirectResponse
     {
         // Set up the relying party
         $relyingParty = new RelyingParty(
@@ -82,15 +79,13 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Receives the data after successful authentication
      *
-     * @param \Illuminate\Http\Request $request
-     * @return \Illuminate\Http\Response|\Illuminate\Http\RedirectResponse
      * @throws ConfigurationException
      * @throws \Pear\OpenId\Exceptions\OpenIdAssociationException
      * @throws \Pear\OpenId\Exceptions\OpenIdException
      * @throws \Pear\OpenId\Exceptions\OpenIdMessageException
      * @throws \Pear\OpenId\Exceptions\StoreException
      */
-    public function login(Request $request)
+    public function login(Request $request): mixed
     {
         if (!$this->authVerified($request)) {
             abort(403);
@@ -107,10 +102,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
             throw new ConfigurationException("User type '{$userType}' is not configured properly");
         }
 
-        if (
-            !isset($config[$userType]['allowed']) ||
-            !$config[$userType]['allowed']
-        ) {
+        if (empty($config[$userType]['allowed'])) {
             return $this->sendNotAllowedResponse();
         }
 
@@ -123,12 +115,11 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
     /**
      * Send the response after the user was authenticated.
+     * Returns whatever `authenticated()` returns, or a redirect.
      *
-     * @param  \Illuminate\Http\Request  $request
-     * @param  \Illuminate\Support\Collection  $data
-     * @return \Illuminate\Http\RedirectResponse
+     * @param Collection<string, mixed> $data
      */
-    protected function sendLoginResponse(Request $request, $user, Collection $data)
+    protected function sendLoginResponse(Request $request, Authenticatable $user, Collection $data): mixed
     {
         $request->session()->regenerate();
 
@@ -139,10 +130,8 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * If a user type has `'allowed' => false` in the config,
      * this is the response to send for that user's attempt.
-     *
-     * @return \Illuminate\Http\Response
      */
-    protected function sendNotAllowedResponse()
+    protected function sendNotAllowedResponse(): Response
     {
         return response('Forbidden', 403);
     }
@@ -150,9 +139,8 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Gets the default attributes to be added for this user
      *
-     * @param Request $request
-     * @param Collection $data
-     * @return array
+     * @param Collection<string, mixed> $data
+     * @return array<string, mixed>
      */
     protected function getDefaultAttributes(Request $request, Collection $data): array
     {
@@ -162,21 +150,16 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * The user has been authenticated.
      *
-     * @param  \Illuminate\Http\Request  $request
-     * @param  mixed  $user
-     * @param  \Illuminate\Support\Collection  $data
-     * @return mixed
+     * @param Collection<string, mixed> $data
      */
-    protected function authenticated(Request $request, $user, Collection $data)
+    protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
     {
-        //
+        return null;
     }
 
     /**
      * This will verify the data exchange to confirm real authentication
      *
-     * @param Request $request
-     * @return bool
      * @throws \Pear\OpenId\Exceptions\OpenIdAssociationException
      * @throws \Pear\OpenId\Exceptions\OpenIdException
      * @throws \Pear\OpenId\Exceptions\OpenIdMessageException
@@ -203,36 +186,34 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Normalizes the data that was received from PowerSchool
      *
-     * @param Request $request
-     * @return Collection
+     * @return Collection<string, mixed>
      */
     protected function normalizeExchangedData(Request $request): Collection
     {
-        $allData = $request->all();
+        $data = [];
 
-        return collect(array_keys($allData))
-            ->reduce(function (Collection $collection, string $key) use ($allData) {
-                if (!Str::contains($key, ['_value_', 'openid_claimed_id'])) {
-                    return $collection;
-                }
+        foreach ($request->all() as $key => $value) {
+            if (!Str::contains($key, ['_value_', 'openid_claimed_id'])) {
+                continue;
+            }
 
-                $niceKey = Str::contains($key, '_value_')
-                    ? substr($key, 18)
-                    : 'openid_claimed_id';
+            $niceKey = Str::contains($key, '_value_')
+                ? substr($key, 18)
+                : 'openid_claimed_id';
 
-                // Admin and teacher schools and guardian student ids need to be decoded
-                $value = in_array($niceKey, ['adminSchools', 'teacherSchools', 'studentids'])
-                    ? json_decode($allData[$key])
-                    : $allData[$key];
+            // Admin and teacher schools and guardian student ids need to be decoded
+            if (in_array($niceKey, ['adminSchools', 'teacherSchools', 'studentids'])) {
+                $value = json_decode($value);
+            }
 
-                // For some reason ids are nested
-                if ($niceKey === 'studentids') {
-                    $value = json_decode($value->id);
-                }
+            // For some reason ids are nested
+            if ($niceKey === 'studentids') {
+                $value = json_decode($value->id);
+            }
 
-                $collection->put($niceKey, $value);
+            $data[$niceKey] = $value;
+        }
 
-                return $collection;
-            }, collect());
+        return collect($data);
     }
 }

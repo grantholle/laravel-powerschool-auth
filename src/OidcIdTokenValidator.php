@@ -11,16 +11,19 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use OpenSSLAsymmetricKey;
 
-final class OidcIdTokenValidator
+final readonly class OidcIdTokenValidator
 {
-    private const CLOCK_SKEW = 10;
+    private const int CLOCK_SKEW = 10;
 
     public function __construct(
-        private readonly string $issuer,
-        private readonly string $clientId,
+        private string $issuer,
+        private string $clientId,
     ) {
     }
 
+    /**
+     * @return Collection<string, mixed>
+     */
     public function validate(#[\SensitiveParameter] mixed $token, string $jwksUri, string $nonce): Collection
     {
         if (!is_string($token) || !preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D', $token)) {
@@ -47,13 +50,13 @@ final class OidcIdTokenValidator
         try {
             JWT::$leeway = self::CLOCK_SKEW;
             $payload = JWT::decode($token, $key);
-        } catch (\LogicException|\UnexpectedValueException|\TypeError|\ValueError|\ErrorException $e) {
+        } catch (\Throwable $e) {
             throw OidcException::invalidToken($e);
         } finally {
             JWT::$leeway = $leeway;
         }
 
-        $claims = collect($payload);
+        $claims = collect(get_object_vars($payload));
         $this->validateClaims($claims, $nonce);
 
         return $claims;
@@ -120,6 +123,9 @@ final class OidcIdTokenValidator
         return $key;
     }
 
+    /**
+     * @param Collection<string, mixed> $claims
+     */
     private function validateClaims(Collection $claims, string $nonce): void
     {
         $clientId = $this->clientId;

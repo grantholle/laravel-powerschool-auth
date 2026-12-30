@@ -4,20 +4,19 @@
     "type": "library",
     "keywords": ["powerschool", "powerschool plugin", "sso"],
     "require": {
-        "php": "^8.2",
+        "php": "^8.5",
         "ext-curl": "*",
         "ext-json": "*",
         "ext-libxml": "*",
         "ext-openssl": "*",
-        "firebase/php-jwt": "^6.4|^7.0",
+        "firebase/php-jwt": "^7.0",
         "grantholle/pear-openid": "^2.0",
-        "illuminate/support": "^8.0|^9.0|^10.0|^11.0|^12.0|^13.0",
-        "illuminate/http": "^8.0|^9.0|^10.0|^11.0|^12.0|^13.0",
-        "spatie/url": "^2.0"
+        "illuminate/support": "^12.0|^13.0",
+        "illuminate/http": "^12.0|^13.0"
     },
     "require-dev": {
-        "orchestra/testbench": "^7.0|^8.0|^9.0|^10.0|^11.0",
-        "spatie/ray": "^1.33"
+        "orchestra/testbench": "^10.0|^11.0",
+        "larastan/larastan": "^3.16"
     },
     "license": "MIT",
     "authors": [
@@ -42,6 +41,7 @@
         }
     },
     "scripts": {
-        "test": "vendor/bin/phpunit"
+        "test": "vendor/bin/phpunit",
+        "analyse": "vendor/bin/phpstan analyse --memory-limit=1G"
     }
 }

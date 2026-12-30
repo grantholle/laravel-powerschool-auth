@@ -7,18 +7,24 @@ use GrantHolle\PowerSchool\Auth\Exceptions\OidcException;
 use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
 use GrantHolle\PowerSchool\Auth\OidcIdTokenValidator;
 use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOidc;
+use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOpenId;
+use GrantHolle\PowerSchool\Auth\UserFactory;
 use Illuminate\Auth\GenericUser;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Uri;
 use OpenSSLAsymmetricKey;
 use Orchestra\Testbench\TestCase;
 
 class PowerSchoolAuthTest extends TestCase
 {
-    private object $controller;
+    private TestOidcController $controller;
     private string $issuedNonce;
 
     protected function setUp(): void
@@ -27,9 +33,7 @@ class PowerSchoolAuthTest extends TestCase
         session()->start();
         TestGuardian::$lookups = 0;
 
-        $this->controller = new class {
-            use AuthenticatesUsingPowerSchoolWithOidc;
-        };
+        $this->controller = new TestOidcController;
 
         config([
             'powerschool-auth.server_address' => 'https://school.test',
@@ -44,6 +48,9 @@ class PowerSchoolAuthTest extends TestCase
         ]);
     }
 
+    /**
+     * @param array<string, mixed> $input
+     */
     private function request(array $input = []): Request
     {
         $request = Request::create('/callback', 'GET', $input);
@@ -52,16 +59,22 @@ class PowerSchoolAuthTest extends TestCase
         return $request;
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     private function beginLogin(): array
     {
         $response = $this->controller->authenticate($this->request());
-        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $query = Uri::of($response->getTargetUrl())->query()->all();
 
         $this->issuedNonce = $query['nonce'];
 
         return $query;
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     private function discovery(): array
     {
         return [
@@ -74,6 +87,9 @@ class PowerSchoolAuthTest extends TestCase
         ];
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     private function claims(string $nonce): array
     {
         return [
@@ -87,9 +103,9 @@ class PowerSchoolAuthTest extends TestCase
         ];
     }
 
-    private function newSigningKey(): OpenSSLAsymmetricKey
+    private function newSigningKey(int $bits = 2048): OpenSSLAsymmetricKey
     {
-        $options = ['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048];
+        $options = ['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => $bits];
         $key = openssl_pkey_new($options);
         if (!$key) {
             $this->fail('Cannot create the test RSA key. Check OPENSSL_CONF.');
@@ -105,9 +121,12 @@ class PowerSchoolAuthTest extends TestCase
         return $key ??= $this->newSigningKey();
     }
 
+    /**
+     * @return array<string, string>
+     */
     private function publicKey(string $id = 'current', ?OpenSSLAsymmetricKey $key = null): array
     {
-        $rsa = openssl_pkey_get_details($key ?? $this->signingKey())['rsa'];
+        $rsa = openssl_pkey_get_details($key ?? $this->signingKey())['rsa'] ?? $this->fail('Cannot read the test RSA key.');
 
         return [
             'kid' => $id,
@@ -211,9 +230,11 @@ class PowerSchoolAuthTest extends TestCase
         $this->assertNotSame($first['nonce'], $second['nonce']);
 
         $input = ['state' => $second['state'], 'code' => 'test-code'];
-        $this->assertSame(url('/home'), $this->controller->login($this->request($input))->getTargetUrl());
+        $response = $this->controller->login($this->request($input));
+        $this->assertInstanceOf(RedirectResponse::class, $response);
+        $this->assertSame(url('/home'), $response->getTargetUrl());
         $this->assertAuthenticated();
-        $this->assertSame('synthetic-guardian', auth()->user()->powerschool_id);
+        $this->assertSame('synthetic-guardian', data_get(auth()->user(), 'powerschool_id'));
         $this->assertNull(session('ps_oidc_state'));
         $this->assertNull(session('ps_oidc_nonce'));
 
@@ -239,7 +260,7 @@ class PowerSchoolAuthTest extends TestCase
 
     public function test_unusable_token_responses_are_rejected_before_login(): void
     {
-        $payload = base64_encode(json_encode(['nonce' => 'nonce', 'persona' => 'parent']));
+        $payload = base64_encode(json_encode(['nonce' => 'nonce', 'persona' => 'parent'], JSON_THROW_ON_ERROR));
         $responses = [
             ['', 204],
             ['<html>private details</html>', 502],
@@ -320,7 +341,7 @@ class PowerSchoolAuthTest extends TestCase
         $this->controller->login($this->request(['state' => $query['state'], 'code' => 'test-code']));
 
         $this->assertAuthenticated();
-        $this->assertSame('synthetic-guardian', auth()->user()->powerschool_id);
+        $this->assertSame('synthetic-guardian', data_get(auth()->user(), 'powerschool_id'));
     }
 
     public function test_rs512_requires_matching_tokens_and_signing_keys(): void
@@ -380,7 +401,7 @@ class PowerSchoolAuthTest extends TestCase
             ['alg' => 'none'], ['alg' => 'HS256'], ['alg' => 'RS384'], ['alg' => []],
             ['kid' => ''], ['kid' => 123], ['crit' => null], ['crit' => ['extension']],
         ] as $header) {
-            $encoded = JWT::urlsafeB64Encode(json_encode($header + ['alg' => 'RS256', 'kid' => 'current']));
+            $encoded = JWT::urlsafeB64Encode(json_encode($header + ['alg' => 'RS256', 'kid' => 'current'], JSON_THROW_ON_ERROR));
             try {
                 $validator->validate($encoded.'.e30.signature', 'https://school.test/keys', 'nonce');
                 $this->fail('Expected invalid header.');
@@ -399,7 +420,7 @@ class PowerSchoolAuthTest extends TestCase
 
     public function test_small_rsa_keys_are_rejected_before_signature_verification(): void
     {
-        $small = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 1024]);
+        $small = $this->newSigningKey(1024);
         Http::fake(['school.test/keys' => Http::response(['keys' => [$this->publicKey('current', $small)]])]);
         $token = JWT::encode($this->claims('nonce'), $this->signingKey(), 'RS256', 'current');
 
@@ -415,12 +436,12 @@ class PowerSchoolAuthTest extends TestCase
         $key = $this->signingKey();
         $previous = JWT::$leeway;
         try {
-            JWT::$leeway = 42;
+            JWT::$leeway = $previous + 42;
             $now = time();
             foreach ([['iat' => $now + 10], ['nbf' => $now + 10], ['iat' => $now + 5, 'nbf' => $now + 5]] as $dates) {
                 $token = JWT::encode($dates + $this->claims('nonce'), $key, 'RS512', 'current');
                 $this->assertSame('parent', $validator->validate($token, 'https://school.test/keys', 'nonce')->get('persona'));
-                $this->assertSame(42, JWT::$leeway);
+                $this->assertEquals($previous + 42, JWT::$leeway);
             }
             foreach ([['iat' => $now + 20], ['nbf' => $now + 20], ['iat' => $now + 20, 'nbf' => $now], ['exp' => $now]] as $dates) {
                 $token = JWT::encode($dates + $this->claims('nonce'), $key, 'RS512', 'current');
@@ -428,7 +449,7 @@ class PowerSchoolAuthTest extends TestCase
                     $validator->validate($token, 'https://school.test/keys', 'nonce');
                     $this->fail('Expected invalid token dates.');
                 } catch (OidcException $e) {
-                    $this->assertSame(42, JWT::$leeway);
+                    $this->assertEquals($previous + 42, JWT::$leeway);
                 }
             }
         } finally {
@@ -654,13 +675,67 @@ class PowerSchoolAuthTest extends TestCase
         Http::assertSentCount(count($cases));
     }
 
-    public function test_insecure_server_address_stops_before_discovery(): void
+    public function test_invalid_server_address_stops_before_discovery(): void
     {
-        config(['powerschool-auth.server_address' => 'http://school.test']);
         Http::fake();
 
-        $this->assertFailedExchange();
+        foreach ([
+            '', 'school.test', 'http://school.test', 'https://', 'https:school.test', 'https://bad host',
+            'https://user@school.test', 'https://user:pass@school.test', 'https://school.test?a=b', 'https://school.test#a',
+        ] as $address) {
+            config(['powerschool-auth.server_address' => $address]);
+            $this->assertFailedExchange();
+        }
+
         Http::assertNothingSent();
+    }
+
+    public function test_authorization_url_keeps_existing_query_and_encodes_parameters(): void
+    {
+        Http::fake(['*' => Http::response([
+            'authorization_endpoint' => 'https://school.test/authorize?tenant=1',
+            'scopes_supported' => ['openid', 'email'],
+        ] + $this->discovery())]);
+
+        foreach ([[], ['persona' => 'parent'], ['_persona' => 'teacher']] as $input) {
+            $url = $this->controller->authenticate($this->request($input))->getTargetUrl();
+            $this->assertStringStartsWith('https://school.test/authorize?', $url);
+            $query = Uri::of($url)->query()->all();
+
+            $this->assertEquals([
+                'tenant' => '1',
+                'response_type' => 'code',
+                'client_id' => 'test-client',
+                'redirect_uri' => url('/auth/powerschool/oidc'),
+                'scope' => 'openid email',
+                'state' => session('ps_oidc_state'),
+                'nonce' => session('ps_oidc_nonce'),
+            ] + ($input ? ['_persona' => array_first($input)] : []), $query);
+        }
+    }
+
+    public function test_any_callable_can_resolve_the_user(): void
+    {
+        $resolver = new class {
+            /**
+             * @param Collection<string, mixed> $data
+             * @param array<string, mixed> $attributes
+             */
+            public function __invoke(Collection $data, string $model, array $attributes): GenericUser
+            {
+                return new GenericUser(['id' => 2] + $attributes);
+            }
+        };
+
+        try {
+            UserFactory::findUserUsing($resolver);
+            $user = UserFactory::getUser(collect(['persona' => 'parent', 'sub' => 'someone']), []);
+        } finally {
+            new \ReflectionProperty(UserFactory::class, 'findUserResolver')->setValue(null, null);
+        }
+
+        $this->assertSame(2, $user->getAuthIdentifier());
+        $this->assertSame('someone', data_get($user, 'powerschool_id'));
     }
 
     public function test_untrusted_authorization_endpoint_cannot_start_login(): void
@@ -723,12 +798,62 @@ class PowerSchoolAuthTest extends TestCase
             $this->assertGuest();
         }
     }
+
+    public function test_openid_login_decodes_the_exchanged_data(): void
+    {
+        config(['powerschool-auth.guardian.identifying_attributes' => ['openid_claimed_id' => 'powerschool_id']]);
+        $controller = new TestOpenIdController;
+
+        $response = $controller->login($this->request([
+            'openid_claimed_id' => 'https://school.test/oid/guardian/1',
+            'openid_ext1_value_usertype' => 'guardian',
+            'openid_ext1_value_studentids' => '{"id":"[1,2]"}',
+            'openid_ext1_value_adminSchools' => '[100]',
+        ]));
+
+        $this->assertInstanceOf(RedirectResponse::class, $response);
+        $this->assertSame(url('/home'), $response->getTargetUrl());
+        $this->assertSame('https://school.test/oid/guardian/1', data_get(auth()->user(), 'powerschool_id'));
+        $this->assertSame([1, 2], $controller->data?->get('studentids'));
+        $this->assertSame([100], $controller->data->get('adminSchools'));
+    }
+}
+
+class TestOidcController
+{
+    use AuthenticatesUsingPowerSchoolWithOidc;
+}
+
+class TestOpenIdController
+{
+    use AuthenticatesUsingPowerSchoolWithOpenId;
+
+    /** @var Collection<string, mixed>|null */
+    public ?Collection $data = null;
+
+    protected function authVerified(Request $request): bool
+    {
+        return true;
+    }
+
+    /**
+     * @param Collection<string, mixed> $data
+     */
+    protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
+    {
+        $this->data = $data;
+
+        return null;
+    }
 }
 
 class TestGuardian extends GenericUser
 {
     public static int $lookups = 0;
 
+    /**
+     * @param array<string, mixed> $attributes
+     */
     public static function firstOrNew(array $attributes): self
     {
         self::$lookups++;
