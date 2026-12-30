@@ -3,21 +3,30 @@
 namespace GrantHolle\PowerSchool\Auth\Traits;
 
 use GrantHolle\PowerSchool\Auth\Exceptions\ConfigurationException;
+use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
 use GrantHolle\PowerSchool\Auth\UserFactory;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Str;
 use Pear\Net\Url2;
 use Pear\OpenId\Extensions\AX;
 use Pear\OpenId\Extensions\OpenIdExtension;
+use Pear\OpenId\OpenId;
 use Pear\OpenId\OpenIdMessage;
 use Pear\OpenId\RelyingParty;
 
 trait AuthenticatesUsingPowerSchoolWithOpenId
 {
+    /**
+     * The only server whose sign-ins are accepted
+     */
+    protected function getPowerSchoolUrl(): string
+    {
+        return (string) config('powerschool-auth.server_address');
+    }
+
     protected function getVerifyRoute(): string
     {
         return url('/auth/powerschool/openid/verify');
@@ -40,6 +49,8 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
      */
     public function authenticate(Request $request): RedirectResponse
     {
+        abort_unless($this->isPowerSchoolUrl($request->input('openid_identifier')), 403);
+
         // Set up the relying party
         $relyingParty = new RelyingParty(
             $this->getVerifyRoute(),
@@ -92,6 +103,11 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
         }
 
         $data = $this->normalizeExchangedData($request);
+
+        if (!$data->has('usertype')) {
+            throw new UnableToDetectUserTypeException('PowerSchool did not sign a user type.');
+        }
+
         $userType = strtolower($data->get('usertype'));
 
         $config = config('powerschool-auth');
@@ -158,8 +174,10 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     }
 
     /**
-     * This will verify the data exchange to confirm real authentication
+     * This will verify the data exchange to confirm real authentication.
+     * The request names the server that vouches for it, so that has to be PowerSchool.
      *
+     * @throws ConfigurationException
      * @throws \Pear\OpenId\Exceptions\OpenIdAssociationException
      * @throws \Pear\OpenId\Exceptions\OpenIdException
      * @throws \Pear\OpenId\Exceptions\OpenIdMessageException
@@ -167,51 +185,131 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
      */
     protected function authVerified(Request $request): bool
     {
+        $message = $this->openIdMessage($request);
+
+        foreach (['openid.op_endpoint', 'openid.claimed_id', 'openid.identity'] as $field) {
+            if (!$this->isPowerSchoolUrl($message->get($field))) {
+                return false;
+            }
+        }
+
+        // OpenID 2.0 requires these to be signed; 1.1 has weaker checks
+        $required = ['op_endpoint', 'claimed_id', 'identity', 'return_to', 'response_nonce'];
+        if ($message->get('openid.ns') === null || array_diff($required, $this->signedFields($message))) {
+            return false;
+        }
+
         $relyingParty = new RelyingParty(
             $this->getVerifyRoute(),
             $request->getSchemeAndHttpHost(),
-            $request->input('openid_identity')
+            $message->get('openid.identity')
         );
 
         $relyingParty->disableAssociations();
-        $queryString = $request->server('QUERY_STRING');
 
-        $message = new OpenIdMessage($queryString, OpenIdMessage::FORMAT_HTTP);
-
-        $url = $this->getVerifyRoute() . '?' . $queryString;
+        $url = $this->getVerifyRoute() . '?' . $this->queryString($request);
 
         return ($relyingParty->verify(new Url2($url), $message))->success();
     }
 
     /**
-     * Normalizes the data that was received from PowerSchool
+     * Read from the raw query, because PHP turns `openid.a` and `openid_a` into the same
+     * input and only the first is part of what PowerSchool signed.
+     */
+    private function openIdMessage(Request $request): OpenIdMessage
+    {
+        // The library also spells this class `OpenID`, which only works on Linux once it is loaded
+        class_exists(OpenId::class);
+
+        return new OpenIdMessage($this->queryString($request), OpenIdMessage::FORMAT_HTTP);
+    }
+
+    private function queryString(Request $request): string
+    {
+        $query = $request->server('QUERY_STRING');
+
+        return is_string($query) ? $query : '';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function signedFields(OpenIdMessage $message): array
+    {
+        return explode(',', $message->get('openid.signed') ?? '');
+    }
+
+    /**
+     * Whether the URL has the same scheme, host and port as the PowerSchool server
+     *
+     * @throws ConfigurationException
+     */
+    private function isPowerSchoolUrl(mixed $url): bool
+    {
+        // Deliberately strict: anything unusual, such as `https://school@other.com`, has no origin
+        $origin = function (string $url): ?string {
+            if (!preg_match('~^(https?)://([a-z0-9._-]+)(?::(\d+))?(?:/|$)~iD', $url, $matches)) {
+                return null;
+            }
+
+            $scheme = strtolower($matches[1]);
+            $port = (int) ($matches[3] ?? ($scheme === 'https' ? 443 : 80));
+
+            return $scheme . '://' . strtolower($matches[2]) . ':' . $port;
+        };
+
+        $powerSchool = $origin($this->getPowerSchoolUrl());
+
+        if ($powerSchool === null) {
+            throw new ConfigurationException(
+                'OpenID sign-in needs the PowerSchool server address. Set `powerschool-auth.server_address` or override `getPowerSchoolUrl()`.'
+            );
+        }
+
+        return is_string($url) && $origin($url) === $powerSchool;
+    }
+
+    /**
+     * Normalizes the data that was received from PowerSchool.
+     * Anything PowerSchool didn't sign is left out, since the user could have added it.
      *
      * @return Collection<string, mixed>
      */
     protected function normalizeExchangedData(Request $request): Collection
     {
+        $message = $this->openIdMessage($request);
         $data = [];
 
-        foreach ($request->all() as $key => $value) {
-            if (!Str::contains($key, ['_value_', 'openid_claimed_id'])) {
+        foreach ($this->signedFields($message) as $field) {
+            $value = $message->get("openid.{$field}");
+
+            if ($value === null) {
                 continue;
             }
 
-            $niceKey = Str::contains($key, '_value_')
-                ? substr($key, 18)
-                : 'openid_claimed_id';
+            if ($field === 'claimed_id') {
+                $data['openid_claimed_id'] = $value;
+                continue;
+            }
+
+            // Such as `ext1.value.dcid`
+            if (!preg_match('/^[^.]+\.value\.(.+)$/D', $field, $matches)) {
+                continue;
+            }
+
+            $key = $matches[1];
 
             // Admin and teacher schools and guardian student ids need to be decoded
-            if (in_array($niceKey, ['adminSchools', 'teacherSchools', 'studentids'])) {
+            if (in_array($key, ['adminSchools', 'teacherSchools', 'studentids'])) {
                 $value = json_decode($value);
             }
 
             // For some reason ids are nested
-            if ($niceKey === 'studentids') {
+            if ($key === 'studentids') {
                 $value = json_decode($value->id);
             }
 
-            $data[$niceKey] = $value;
+            $data[$key] = $value;
         }
 
         return collect($data);
