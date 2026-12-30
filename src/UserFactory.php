@@ -13,7 +13,7 @@ class UserFactory
 
     public static function findUserUsing(callable $function): void
     {
-        static::$findUserResolver = $function;
+        static::$findUserResolver = $function(...);
     }
 
     public static function mapAttributes(array $configAttributes, Collection $data, array $config): array
@@ -45,12 +45,11 @@ class UserFactory
             throw new UnableToDetectUserTypeException('Could not detect user type from SSO.');
         }
 
-        $personaMap = [
+        return match ($type) {
             'parent' => 'guardian',
             'teacher' => 'staff',
-        ];
-
-        return strtolower($personaMap[$type] ?? $type);
+            default => strtolower($type),
+        };
     }
 
     public static function getUser(Collection $data, array $defaultAttributes): Authenticatable
@@ -61,10 +60,8 @@ class UserFactory
 
         $model = $config['model'] ?? '';
 
-        $resolver = static::$findUserResolver ?:
-            function (Collection $data, string $model, array $attributes) {
-                return $model::firstOrNew($attributes);
-            };
+        $resolver = static::$findUserResolver
+            ?? static fn (Collection $data, string $model, array $attributes) => $model::firstOrNew($attributes);
 
         $user = $resolver($data, $model, $attributes);
 

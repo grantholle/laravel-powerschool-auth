@@ -11,13 +11,13 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use OpenSSLAsymmetricKey;
 
-final class OidcIdTokenValidator
+final readonly class OidcIdTokenValidator
 {
-    private const CLOCK_SKEW = 10;
+    private const int CLOCK_SKEW = 10;
 
     public function __construct(
-        private readonly string $issuer,
-        private readonly string $clientId,
+        private string $issuer,
+        private string $clientId,
     ) {
     }
 

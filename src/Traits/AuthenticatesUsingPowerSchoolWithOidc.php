@@ -11,11 +11,11 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Session\TokenMismatchException;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
-use Spatie\Url\Url;
+use Illuminate\Support\Uri;
+use Uri\Rfc3986\Uri as Rfc3986Uri;
 
 trait AuthenticatesUsingPowerSchoolWithOidc
 {
@@ -37,10 +37,10 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     private function oidcServer(): string
     {
         $server = rtrim($this->getPowerSchoolUrl(), '/');
+        $uri = Rfc3986Uri::parse($server);
         if (
-            !str_starts_with($server, 'https://') || !filter_var($server, FILTER_VALIDATE_URL) ||
-            parse_url($server, PHP_URL_USER) !== null || parse_url($server, PHP_URL_QUERY) !== null ||
-            parse_url($server, PHP_URL_FRAGMENT) !== null
+            $uri?->getRawScheme() !== 'https' || !$uri->getHost() ||
+            $uri->getUserInfo() !== null || $uri->getQuery() !== null || $uri->getFragment() !== null
         ) {
             throw new OidcException('Invalid PowerSchool server address.');
         }
@@ -48,7 +48,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         return $server;
     }
 
-    protected function getOidcConfiguration(?string $key = null)
+    protected function getOidcConfiguration(?string $key = null): mixed
     {
         $server = $this->oidcServer();
 
@@ -107,17 +107,11 @@ trait AuthenticatesUsingPowerSchoolWithOidc
 
     protected function getRedirectToRoute(string $userType): string
     {
-        $config = config("powerschool-auth.{$userType}");
-
-        return isset($config['redirectTo']) && !empty($config['redirectTo'])
-            ? $config['redirectTo']
-            : '/home';
+        return config("powerschool-auth.{$userType}.redirectTo") ?: '/home';
     }
 
     /**
      * Whether to have an extended authenticated session
-     *
-     * @return bool
      */
     protected function remember(): bool
     {
@@ -127,9 +121,6 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     /**
      * The scope that this will request from PowerSchool.
      * By default it requests all data for the user.
-     *
-     * @param array $configuration
-     * @return array
      */
     protected function getScope(array $configuration): array
     {
@@ -138,15 +129,12 @@ trait AuthenticatesUsingPowerSchoolWithOidc
 
     /**
      * Prepares the authentication request to PowerSchool
-     *
-     * @param Request $request
-     * @return \Illuminate\Contracts\Foundation\Application|RedirectResponse|\Illuminate\Routing\Redirector
      */
-    public function authenticate(Request $request)
+    public function authenticate(Request $request): RedirectResponse
     {
         $configuration = $this->validatedOidcConfiguration();
         $scopes = $this->getScope($configuration);
-        if (!in_array('openid', $scopes, true) || array_filter($scopes, 'is_string') !== $scopes) {
+        if (!in_array('openid', $scopes, true) || !array_all($scopes, fn ($scope) => is_string($scope))) {
             throw new OidcException('Invalid PowerSchool scopes.');
         }
 
@@ -158,21 +146,17 @@ trait AuthenticatesUsingPowerSchoolWithOidc
             'ps_oidc_remember' => $request->boolean('remember'),
         ]);
 
-        $url = Url::fromString($configuration['authorization_endpoint'])
-            ->withQueryParameter('response_type', 'code')
-            ->withQueryParameter('client_id', $this->getClientId())
-            ->withQueryParameter('redirect_uri', $this->getRedirectUrl())
-            ->withQueryParameter('scope', implode(' ', $scopes))
-            ->withQueryParameter('state', $state)
-            ->withQueryParameter('nonce', $nonce);
+        $url = Uri::of($configuration['authorization_endpoint'])->withQuery([
+            'response_type' => 'code',
+            'client_id' => $this->getClientId(),
+            'redirect_uri' => $this->getRedirectUrl(),
+            'scope' => implode(' ', $scopes),
+            'state' => $state,
+            'nonce' => $nonce,
+            '_persona' => array_first($request->only(['persona', '_persona'])),
+        ]);
 
-        $persona = $request->only(['persona', '_persona']);
-
-        if (!empty($persona)) {
-            $url = $url->withQueryParameter('_persona', Arr::first($persona));
-        }
-
-        return redirect($url);
+        return redirect($url->value());
     }
 
     /**
@@ -243,10 +227,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         $config = config('powerschool-auth');
         $userType = UserFactory::getUserType($data);
 
-        if (
-            !isset($config[$userType]['allowed']) ||
-            !$config[$userType]['allowed']
-        ) {
+        if (empty($config[$userType]['allowed'])) {
             return $this->sendNotAllowedResponse();
         }
 

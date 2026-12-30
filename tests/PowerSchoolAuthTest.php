@@ -7,6 +7,7 @@ use GrantHolle\PowerSchool\Auth\Exceptions\OidcException;
 use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
 use GrantHolle\PowerSchool\Auth\OidcIdTokenValidator;
 use GrantHolle\PowerSchool\Auth\Traits\AuthenticatesUsingPowerSchoolWithOidc;
+use GrantHolle\PowerSchool\Auth\UserFactory;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
@@ -654,13 +655,63 @@ class PowerSchoolAuthTest extends TestCase
         Http::assertSentCount(count($cases));
     }
 
-    public function test_insecure_server_address_stops_before_discovery(): void
+    public function test_invalid_server_address_stops_before_discovery(): void
     {
-        config(['powerschool-auth.server_address' => 'http://school.test']);
         Http::fake();
 
-        $this->assertFailedExchange();
+        foreach ([
+            '', 'school.test', 'http://school.test', 'https://', 'https:school.test', 'https://bad host',
+            'https://user@school.test', 'https://user:pass@school.test', 'https://school.test?a=b', 'https://school.test#a',
+        ] as $address) {
+            config(['powerschool-auth.server_address' => $address]);
+            $this->assertFailedExchange();
+        }
+
         Http::assertNothingSent();
+    }
+
+    public function test_authorization_url_keeps_existing_query_and_encodes_parameters(): void
+    {
+        Http::fake(['*' => Http::response([
+            'authorization_endpoint' => 'https://school.test/authorize?tenant=1',
+            'scopes_supported' => ['openid', 'email'],
+        ] + $this->discovery())]);
+
+        foreach ([[], ['persona' => 'parent'], ['_persona' => 'teacher']] as $input) {
+            $url = $this->controller->authenticate($this->request($input))->getTargetUrl();
+            $this->assertStringStartsWith('https://school.test/authorize?', $url);
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+
+            $this->assertEquals([
+                'tenant' => '1',
+                'response_type' => 'code',
+                'client_id' => 'test-client',
+                'redirect_uri' => url('/auth/powerschool/oidc'),
+                'scope' => 'openid email',
+                'state' => session('ps_oidc_state'),
+                'nonce' => session('ps_oidc_nonce'),
+            ] + ($input ? ['_persona' => array_first($input)] : []), $query);
+        }
+    }
+
+    public function test_any_callable_can_resolve_the_user(): void
+    {
+        $resolver = new class {
+            public function __invoke($data, string $model, array $attributes): GenericUser
+            {
+                return new GenericUser(['id' => 2] + $attributes);
+            }
+        };
+
+        try {
+            UserFactory::findUserUsing($resolver);
+            $user = UserFactory::getUser(collect(['persona' => 'parent', 'sub' => 'someone']), []);
+        } finally {
+            (fn () => static::$findUserResolver = null)->bindTo(null, UserFactory::class)();
+        }
+
+        $this->assertSame(2, $user->getAuthIdentifier());
+        $this->assertSame('someone', $user->powerschool_id);
     }
 
     public function test_untrusted_authorization_endpoint_cannot_start_login(): void
