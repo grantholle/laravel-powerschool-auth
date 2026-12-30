@@ -13,6 +13,7 @@ use Illuminate\Support\Collection;
 use Pear\Net\Url2;
 use Pear\OpenId\Extensions\AX;
 use Pear\OpenId\Extensions\OpenIdExtension;
+use Pear\OpenId\OpenId;
 use Pear\OpenId\OpenIdMessage;
 use Pear\OpenId\RelyingParty;
 
@@ -217,6 +218,9 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
      */
     private function openIdMessage(Request $request): OpenIdMessage
     {
+        // The library also spells this class `OpenID`, which only works on Linux once it is loaded
+        class_exists(OpenId::class);
+
         return new OpenIdMessage($this->queryString($request), OpenIdMessage::FORMAT_HTTP);
     }
 
