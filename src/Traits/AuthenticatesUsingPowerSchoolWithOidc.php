@@ -72,6 +72,9 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         return is_null($key) ? $response : ($response[$key] ?? null);
     }
 
+    /**
+     * @return array<mixed>
+     */
     private function validatedOidcConfiguration(): array
     {
         $server = $this->oidcServer();
@@ -121,6 +124,9 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     /**
      * The scope that this will request from PowerSchool.
      * By default it requests all data for the user.
+     *
+     * @param array<mixed> $configuration
+     * @return array<mixed>
      */
     protected function getScope(array $configuration): array
     {
@@ -241,6 +247,8 @@ trait AuthenticatesUsingPowerSchoolWithOidc
 
     /**
      * Send the response after the user was authenticated.
+     *
+     * @param Collection<string, mixed> $data
      */
     protected function sendLoginResponse(Request $request, Authenticatable $user, Collection $data): RedirectResponse
     {
@@ -262,6 +270,9 @@ trait AuthenticatesUsingPowerSchoolWithOidc
 
     /**
      * Gets the default attributes to be added for this user
+     *
+     * @param Collection<string, mixed> $data
+     * @return array<string, mixed>
      */
     protected function getDefaultAttributes(Request $request, Collection $data): array
     {
@@ -270,6 +281,8 @@ trait AuthenticatesUsingPowerSchoolWithOidc
 
     /**
      * The user has been authenticated.
+     *
+     * @param Collection<string, mixed> $data
      */
     protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
     {

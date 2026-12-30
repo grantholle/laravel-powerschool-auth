@@ -116,6 +116,8 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Send the response after the user was authenticated.
      * Returns whatever `authenticated()` returns, or a redirect.
+     *
+     * @param Collection<string, mixed> $data
      */
     protected function sendLoginResponse(Request $request, Authenticatable $user, Collection $data): mixed
     {
@@ -136,6 +138,9 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
     /**
      * Gets the default attributes to be added for this user
+     *
+     * @param Collection<string, mixed> $data
+     * @return array<string, mixed>
      */
     protected function getDefaultAttributes(Request $request, Collection $data): array
     {
@@ -144,6 +149,8 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
     /**
      * The user has been authenticated.
+     *
+     * @param Collection<string, mixed> $data
      */
     protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
     {
@@ -178,34 +185,35 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
     /**
      * Normalizes the data that was received from PowerSchool
+     *
+     * @return Collection<string, mixed>
      */
     protected function normalizeExchangedData(Request $request): Collection
     {
-        $allData = $request->all();
+        $data = [];
 
-        return collect(array_keys($allData))
-            ->reduce(function (Collection $collection, string $key) use ($allData) {
-                if (!Str::contains($key, ['_value_', 'openid_claimed_id'])) {
-                    return $collection;
-                }
+        foreach ($request->all() as $key => $value) {
+            if (!Str::contains($key, ['_value_', 'openid_claimed_id'])) {
+                continue;
+            }
 
-                $niceKey = Str::contains($key, '_value_')
-                    ? substr($key, 18)
-                    : 'openid_claimed_id';
+            $niceKey = Str::contains($key, '_value_')
+                ? substr($key, 18)
+                : 'openid_claimed_id';
 
-                // Admin and teacher schools and guardian student ids need to be decoded
-                $value = in_array($niceKey, ['adminSchools', 'teacherSchools', 'studentids'])
-                    ? json_decode($allData[$key])
-                    : $allData[$key];
+            // Admin and teacher schools and guardian student ids need to be decoded
+            if (in_array($niceKey, ['adminSchools', 'teacherSchools', 'studentids'])) {
+                $value = json_decode($value);
+            }
 
-                // For some reason ids are nested
-                if ($niceKey === 'studentids') {
-                    $value = json_decode($value->id);
-                }
+            // For some reason ids are nested
+            if ($niceKey === 'studentids') {
+                $value = json_decode($value->id);
+            }
 
-                $collection->put($niceKey, $value);
+            $data[$niceKey] = $value;
+        }
 
-                return $collection;
-            }, collect());
+        return collect($data);
     }
 }

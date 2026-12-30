@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://archboard.io"><img src="https://archboard.io/readme-banner.png" alt="Archboard" width="100%"></a>
+  <a href="https://archboard.io"><img src="https://archboard.io/readme-banner-tagline.webp" alt="Archboard" width="100%"></a>
 </p>
 
 # Laravel PowerSchool Auth

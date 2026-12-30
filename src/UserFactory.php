@@ -9,13 +9,23 @@ use Illuminate\Support\Collection;
 
 class UserFactory
 {
+    /** @var (Closure(Collection<string, mixed>, string, array<string, mixed>): Authenticatable)|null */
     protected static ?Closure $findUserResolver = null;
 
+    /**
+     * @param callable(Collection<string, mixed>, string, array<string, mixed>): Authenticatable $function
+     */
     public static function findUserUsing(callable $function): void
     {
         static::$findUserResolver = $function(...);
     }
 
+    /**
+     * @param array<string, string> $configAttributes
+     * @param Collection<string, mixed> $data
+     * @param array{attribute_transformers?: array<string, class-string<callable-object>>, ...} $config
+     * @return array<string, mixed>
+     */
     public static function mapAttributes(array $configAttributes, Collection $data, array $config): array
     {
         $transformers = $config['attribute_transformers'] ?? [];
@@ -36,6 +46,9 @@ class UserFactory
             ->toArray();
     }
 
+    /**
+     * @param Collection<string, mixed> $data
+     */
     public static function getUserType(Collection $data): string
     {
         /** @var string $type */
@@ -52,6 +65,10 @@ class UserFactory
         };
     }
 
+    /**
+     * @param Collection<string, mixed> $data
+     * @param array<string, mixed> $defaultAttributes
+     */
     public static function getUser(Collection $data, array $defaultAttributes): Authenticatable
     {
         $userType = static::getUserType($data);
@@ -61,7 +78,7 @@ class UserFactory
         $model = $config['model'] ?? '';
 
         $resolver = static::$findUserResolver
-            ?? static fn (Collection $data, string $model, array $attributes) => $model::firstOrNew($attributes);
+            ?? static fn (Collection $data, string $model, array $attributes): Authenticatable => $model::firstOrNew($attributes);
 
         $user = $resolver($data, $model, $attributes);
 

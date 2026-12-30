@@ -21,6 +21,9 @@ final readonly class OidcIdTokenValidator
     ) {
     }
 
+    /**
+     * @return Collection<string, mixed>
+     */
     public function validate(#[\SensitiveParameter] mixed $token, string $jwksUri, string $nonce): Collection
     {
         if (!is_string($token) || !preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D', $token)) {
@@ -47,13 +50,13 @@ final readonly class OidcIdTokenValidator
         try {
             JWT::$leeway = self::CLOCK_SKEW;
             $payload = JWT::decode($token, $key);
-        } catch (\LogicException|\UnexpectedValueException|\TypeError|\ValueError|\ErrorException $e) {
+        } catch (\Throwable $e) {
             throw OidcException::invalidToken($e);
         } finally {
             JWT::$leeway = $leeway;
         }
 
-        $claims = collect($payload);
+        $claims = collect(get_object_vars($payload));
         $this->validateClaims($claims, $nonce);
 
         return $claims;
@@ -120,6 +123,9 @@ final readonly class OidcIdTokenValidator
         return $key;
     }
 
+    /**
+     * @param Collection<string, mixed> $claims
+     */
     private function validateClaims(Collection $claims, string $nonce): void
     {
         $clientId = $this->clientId;

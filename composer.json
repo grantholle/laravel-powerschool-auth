@@ -15,7 +15,8 @@
         "illuminate/http": "^12.0|^13.0"
     },
     "require-dev": {
-        "orchestra/testbench": "^10.0|^11.0"
+        "orchestra/testbench": "^10.0|^11.0",
+        "larastan/larastan": "^3.16"
     },
     "license": "MIT",
     "authors": [
@@ -40,6 +41,7 @@
         }
     },
     "scripts": {
-        "test": "vendor/bin/phpunit"
+        "test": "vendor/bin/phpunit",
+        "analyse": "vendor/bin/phpstan analyse --memory-limit=1G"
     }
 }

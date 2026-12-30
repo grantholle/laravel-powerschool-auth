@@ -7,6 +7,9 @@ use Throwable;
 
 class OidcException extends \Exception
 {
+    /**
+     * @param array<string, mixed> $context
+     */
     public function __construct(
         string $message = '',
         int $code = 0,
@@ -22,6 +25,10 @@ class OidcException extends \Exception
         return new self('Invalid PowerSchool ID token.', previous: $previous, level: 'warning');
     }
 
+    /**
+     * @param array<mixed> $response
+     * @param array<mixed> $sensitive
+     */
     public static function provider(
         string $message,
         #[\SensitiveParameter] array $response,
