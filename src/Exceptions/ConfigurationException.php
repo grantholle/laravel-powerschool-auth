@@ -2,6 +2,4 @@
 
 namespace GrantHolle\PowerSchool\Auth\Exceptions;
 
-class ConfigurationException extends \Exception
-{
-}
+class ConfigurationException extends \Exception {}

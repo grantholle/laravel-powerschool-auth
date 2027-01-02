@@ -23,4 +23,4 @@ foreach (explode(',', $fields['openid.signed']) as $name) {
 
 $valid = hash_equals(hash_hmac('sha256', $signed, 'secret'), $fields['openid.sig']);
 header('Content-Type: text/plain');
-echo "ns:http://specs.openid.net/auth/2.0\nis_valid:" . ($valid ? 'true' : 'false') . "\n";
+echo "ns:http://specs.openid.net/auth/2.0\nis_valid:".($valid ? 'true' : 'false')."\n";

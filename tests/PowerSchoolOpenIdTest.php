@@ -18,6 +18,7 @@ use Symfony\Component\Process\Process;
 class PowerSchoolOpenIdTest extends TestCase
 {
     private static Process $server;
+
     private static int $port;
 
     private TestOpenIdController $controller;
@@ -31,7 +32,7 @@ class PowerSchoolOpenIdTest extends TestCase
         fclose($socket);
 
         self::$server = new Process([
-            (string) (new PhpExecutableFinder)->find(), '-S', '127.0.0.1:' . self::$port, __DIR__ . '/openid-server.php',
+            (string) (new PhpExecutableFinder)->find(), '-S', '127.0.0.1:'.self::$port, __DIR__.'/openid-server.php',
         ]);
         self::$server->start();
         self::$server->waitUntil(fn (string $type, string $output) => str_contains($output, 'started'));
@@ -64,20 +65,20 @@ class PowerSchoolOpenIdTest extends TestCase
 
     private function powerSchool(): string
     {
-        return 'http://127.0.0.1:' . self::$port;
+        return 'http://127.0.0.1:'.self::$port;
     }
 
     /** Reaches the same test server, but is another host than the configured one */
     private function otherServer(): string
     {
-        return 'http://localhost:' . self::$port;
+        return 'http://localhost:'.self::$port;
     }
 
     /**
      * What a server sends back after signing somebody in.
      *
-     * @param array<string, string> $changes
-     * @param list<string> $unsigned
+     * @param  array<string, string>  $changes
+     * @param  list<string>  $unsigned
      * @return array<string, string>
      */
     private function assertion(string $server, array $changes = [], array $unsigned = []): array
@@ -87,7 +88,7 @@ class PowerSchoolOpenIdTest extends TestCase
             'claimed_id' => "{$server}/oid/guardian/1",
             'identity' => "{$server}/oid/guardian/1",
             'return_to' => url('/auth/powerschool/openid/verify'),
-            'response_nonce' => gmdate('Y-m-d\TH:i:s\Z') . bin2hex(random_bytes(8)),
+            'response_nonce' => gmdate('Y-m-d\TH:i:s\Z').bin2hex(random_bytes(8)),
             'ns.ext1' => 'http://openid.net/srv/ax/1.0',
             'ext1.mode' => 'fetch_response',
             'ext1.type.usertype' => 'http://powerschool.com/entity/type',
@@ -118,12 +119,12 @@ class PowerSchoolOpenIdTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $query
+     * @param  array<string, string>  $query
      */
     private function login(array $query): mixed
     {
         $query = http_build_query($query);
-        $request = Request::create('/auth/powerschool/openid/verify?' . $query);
+        $request = Request::create('/auth/powerschool/openid/verify?'.$query);
         // Browsers send the dots, which Request::create() replaces
         $request->server->set('QUERY_STRING', $query);
         $request->setLaravelSession(session()->driver());
@@ -132,7 +133,7 @@ class PowerSchoolOpenIdTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $query
+     * @param  array<string, string>  $query
      */
     private function assertRefused(array $query): void
     {
@@ -228,7 +229,7 @@ class PowerSchoolOpenIdTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $added
+     * @param  array<string, string>  $added
      */
     #[DataProvider('unsignedValues')]
     public function test_values_powerschool_did_not_sign_are_ignored(array $added): void
@@ -277,8 +278,8 @@ class PowerSchoolOpenIdTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $changes
-     * @param list<string> $unsigned
+     * @param  array<string, string>  $changes
+     * @param  list<string>  $unsigned
      */
     #[DataProvider('unknownTypes')]
     public function test_values_without_a_known_signed_type_are_ignored(array $changes, array $unsigned): void
@@ -344,7 +345,7 @@ class TestOpenIdController
     public ?Collection $data = null;
 
     /**
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      */
     protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
     {

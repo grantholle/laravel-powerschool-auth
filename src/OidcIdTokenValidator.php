@@ -18,15 +18,14 @@ final readonly class OidcIdTokenValidator
     public function __construct(
         private string $issuer,
         private string $clientId,
-    ) {
-    }
+    ) {}
 
     /**
      * @return Collection<string, mixed>
      */
     public function validate(#[\SensitiveParameter] mixed $token, string $jwksUri, string $nonce): Collection
     {
-        if (!is_string($token) || !preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D', $token)) {
+        if (! is_string($token) || ! preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/D', $token)) {
             throw OidcException::invalidToken();
         }
 
@@ -39,8 +38,8 @@ final readonly class OidcIdTokenValidator
         $algorithm = $header['alg'] ?? null;
         $id = $header['kid'] ?? null;
         if (
-            !in_array($algorithm, ['RS256', 'RS512'], true) ||
-            !is_string($id) || $id === '' || array_key_exists('crit', $header)
+            ! in_array($algorithm, ['RS256', 'RS512'], true) ||
+            ! is_string($id) || $id === '' || array_key_exists('crit', $header)
         ) {
             throw OidcException::invalidToken();
         }
@@ -72,7 +71,7 @@ final readonly class OidcIdTokenValidator
 
         $body = $response->json();
         $keys = $body['keys'] ?? null;
-        if (!$response->successful() || !is_array($keys) || !array_is_list($keys) || array_key_exists('error', $body)) {
+        if (! $response->successful() || ! is_array($keys) || ! array_is_list($keys) || array_key_exists('error', $body)) {
             throw OidcException::provider(
                 'Invalid PowerSchool signing keys.',
                 is_array($body) ? $body : [],
@@ -84,27 +83,27 @@ final readonly class OidcIdTokenValidator
         $signingKeys = [];
         foreach ($keys as $key) {
             if (
-                !is_array($key) || ($key['kty'] ?? null) !== 'RSA' ||
+                ! is_array($key) || ($key['kty'] ?? null) !== 'RSA' ||
                 (array_key_exists('alg', $key) && $key['alg'] !== $algorithm) ||
                 ($key['use'] ?? 'sig') !== 'sig' ||
-                (isset($key['key_ops']) && (!is_array($key['key_ops']) || !in_array('verify', $key['key_ops'], true)))
+                (isset($key['key_ops']) && (! is_array($key['key_ops']) || ! in_array('verify', $key['key_ops'], true)))
             ) {
                 continue;
             }
 
             $keyId = $key['kid'] ?? null;
-            if (!is_string($keyId) || $keyId === '' || isset($signingKeys[$keyId])) {
+            if (! is_string($keyId) || $keyId === '' || isset($signingKeys[$keyId])) {
                 throw new OidcException('Invalid PowerSchool signing keys.');
             }
 
             $signingKeys[$keyId] = $key;
         }
 
-        if (!$signingKeys) {
+        if (! $signingKeys) {
             throw new OidcException('Missing PowerSchool signing keys.');
         }
 
-        if (!isset($signingKeys[$id])) {
+        if (! isset($signingKeys[$id])) {
             throw OidcException::invalidToken();
         }
 
@@ -124,7 +123,7 @@ final readonly class OidcIdTokenValidator
     }
 
     /**
-     * @param Collection<string, mixed> $claims
+     * @param  Collection<string, mixed>  $claims
      */
     private function validateClaims(Collection $claims, string $nonce): void
     {
@@ -136,7 +135,7 @@ final readonly class OidcIdTokenValidator
             $claims->get('iss') !== $this->issuer ||
             $clientId === '' || ($audience !== $clientId && $audience !== [$clientId]) ||
             $claims->get('azp', $clientId) !== $clientId ||
-            !is_string($subject) || trim($subject) === ''
+            ! is_string($subject) || trim($subject) === ''
         ) {
             throw OidcException::invalidToken();
         }
@@ -147,9 +146,9 @@ final readonly class OidcIdTokenValidator
         $notBefore = $claims->get('nbf', $issued);
 
         if (
-            !is_int($issued) || $issued > $now + self::CLOCK_SKEW ||
-            !is_int($expires) ||
-            !is_int($notBefore) || $notBefore > $now + self::CLOCK_SKEW
+            ! is_int($issued) || $issued > $now + self::CLOCK_SKEW ||
+            ! is_int($expires) ||
+            ! is_int($notBefore) || $notBefore > $now + self::CLOCK_SKEW
         ) {
             throw OidcException::invalidToken();
         }
@@ -163,7 +162,7 @@ final readonly class OidcIdTokenValidator
         }
 
         $persona = $claims->get('usertype', $claims->get('persona'));
-        if ($persona !== null && !is_string($persona)) {
+        if ($persona !== null && ! is_string($persona)) {
             throw OidcException::invalidToken();
         }
     }

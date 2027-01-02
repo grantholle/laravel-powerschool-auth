@@ -14,7 +14,7 @@ class UserFactory
     protected static ?Closure $findUserResolver = null;
 
     /**
-     * @param callable(Collection<string, mixed>, string, array<string, mixed>): Authenticatable $function
+     * @param  callable(Collection<string, mixed>, string, array<string, mixed>): Authenticatable  $function
      */
     public static function findUserUsing(callable $function): void
     {
@@ -22,9 +22,9 @@ class UserFactory
     }
 
     /**
-     * @param array<string, string> $configAttributes
-     * @param Collection<string, mixed> $data
-     * @param array{attribute_transformers?: array<string, class-string<callable-object>>, ...} $config
+     * @param  array<string, string>  $configAttributes
+     * @param  Collection<string, mixed>  $data
+     * @param  array{attribute_transformers?: array<string, class-string<callable-object>>, ...}  $config
      * @return array<string, mixed>
      */
     public static function mapAttributes(array $configAttributes, Collection $data, array $config): array
@@ -48,14 +48,14 @@ class UserFactory
     }
 
     /**
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      */
     public static function getUserType(Collection $data): string
     {
         /** @var string $type */
         $type = $data->get('usertype', $data->get('persona'));
 
-        if (!$type) {
+        if (! $type) {
             throw new UnableToDetectUserTypeException('Could not detect user type from SSO.');
         }
 
@@ -67,8 +67,8 @@ class UserFactory
     }
 
     /**
-     * @param Collection<string, mixed> $data
-     * @param array<string, mixed> $defaultAttributes
+     * @param  Collection<string, mixed>  $data
+     * @param  array<string, mixed>  $defaultAttributes
      */
     public static function getUser(Collection $data, array $defaultAttributes): Authenticatable
     {
@@ -79,7 +79,7 @@ class UserFactory
         $model = $config['model'] ?? '';
 
         // Without a value to look for, `firstOrNew()` returns whichever user comes first
-        if (!static::$findUserResolver && collect($attributes)->every(fn ($value) => blank($value))) {
+        if (! static::$findUserResolver && collect($attributes)->every(fn ($value) => blank($value))) {
             throw new ConfigurationException("PowerSchool sent none of the `identifying_attributes` for '{$userType}'.");
         }
 

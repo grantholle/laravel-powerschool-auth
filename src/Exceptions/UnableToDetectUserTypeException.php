@@ -1,9 +1,5 @@
 <?php
 
-
 namespace GrantHolle\PowerSchool\Auth\Exceptions;
 
-
-class UnableToDetectUserTypeException extends \Exception
-{
-}
+class UnableToDetectUserTypeException extends \Exception {}
