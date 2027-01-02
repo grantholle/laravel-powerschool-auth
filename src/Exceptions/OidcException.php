@@ -8,7 +8,7 @@ use Throwable;
 class OidcException extends \Exception
 {
     /**
-     * @param array<string, mixed> $context
+     * @param  array<string, mixed>  $context
      */
     public function __construct(
         string $message = '',
@@ -26,8 +26,8 @@ class OidcException extends \Exception
     }
 
     /**
-     * @param array<mixed> $response
-     * @param array<mixed> $sensitive
+     * @param  array<mixed>  $response
+     * @param  array<mixed>  $sensitive
      */
     public static function provider(
         string $message,
@@ -53,7 +53,7 @@ class OidcException extends \Exception
             'code', 'client_secret', 'access_token', 'refresh_token', 'id_token',
         ])));
         foreach (['error', 'error_description'] as $field) {
-            if (!isset($context[$field])) {
+            if (! isset($context[$field])) {
                 continue;
             }
             foreach ($secrets as $secret) {

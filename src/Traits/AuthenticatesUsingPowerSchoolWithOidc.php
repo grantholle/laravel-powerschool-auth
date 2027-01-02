@@ -39,7 +39,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         $server = rtrim($this->getPowerSchoolUrl(), '/');
         $uri = Rfc3986Uri::parse($server);
         if (
-            $uri?->getRawScheme() !== 'https' || !$uri->getHost() ||
+            $uri?->getRawScheme() !== 'https' || ! $uri->getHost() ||
             $uri->getUserInfo() !== null || $uri->getQuery() !== null || $uri->getFragment() !== null
         ) {
             throw new OidcException('Invalid PowerSchool server address.');
@@ -60,7 +60,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         }
 
         $response = $discovery->json();
-        if (!$discovery->successful() || !is_array($response) || array_key_exists('error', $response)) {
+        if (! $discovery->successful() || ! is_array($response) || array_key_exists('error', $response)) {
             throw OidcException::provider(
                 'Invalid PowerSchool discovery response.',
                 is_array($response) ? $response : [],
@@ -81,8 +81,8 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         $response = $this->getOidcConfiguration();
         $issuer = $server.'/oauth2';
         if (
-            !is_array($response) ||
-            !in_array($response['issuer'] ?? null, [$issuer, $issuer.'/'], true)
+            ! is_array($response) ||
+            ! in_array($response['issuer'] ?? null, [$issuer, $issuer.'/'], true)
         ) {
             throw new OidcException('Invalid PowerSchool discovery response.');
         }
@@ -90,8 +90,8 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         foreach (['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as $name) {
             $endpoint = $response[$name] ?? null;
             if (
-                !is_string($endpoint) || !str_starts_with($endpoint, $server.'/') ||
-                !filter_var($endpoint, FILTER_VALIDATE_URL) || str_contains($endpoint, '#')
+                ! is_string($endpoint) || ! str_starts_with($endpoint, $server.'/') ||
+                ! filter_var($endpoint, FILTER_VALIDATE_URL) || str_contains($endpoint, '#')
             ) {
                 throw new OidcException('Invalid PowerSchool endpoint.');
             }
@@ -118,14 +118,14 @@ trait AuthenticatesUsingPowerSchoolWithOidc
      */
     protected function remember(): bool
     {
-        return !!session()->pull('ps_oidc_remember', false);
+        return (bool) session()->pull('ps_oidc_remember', false);
     }
 
     /**
      * The scope that this will request from PowerSchool.
      * By default it requests all data for the user.
      *
-     * @param array<mixed> $configuration
+     * @param  array<mixed>  $configuration
      * @return array<mixed>
      */
     protected function getScope(array $configuration): array
@@ -140,7 +140,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     {
         $configuration = $this->validatedOidcConfiguration();
         $scopes = $this->getScope($configuration);
-        if (!in_array('openid', $scopes, true) || !array_all($scopes, fn ($scope) => is_string($scope))) {
+        if (! in_array('openid', $scopes, true) || ! array_all($scopes, fn ($scope) => is_string($scope))) {
             throw new OidcException('Invalid PowerSchool scopes.');
         }
 
@@ -175,8 +175,8 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         $state = $request->input('state');
 
         if (
-            !is_string($expectedState) || $expectedState === '' ||
-            !is_string($state) || !hash_equals($expectedState, $state)
+            ! is_string($expectedState) || $expectedState === '' ||
+            ! is_string($state) || ! hash_equals($expectedState, $state)
         ) {
             throw new TokenMismatchException('Invalid state. Please try logging in again.');
         }
@@ -194,8 +194,8 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         }
 
         if (
-            !is_string($nonce) || $nonce === '' ||
-            !is_string($code) || trim($code) === ''
+            ! is_string($nonce) || $nonce === '' ||
+            ! is_string($code) || trim($code) === ''
         ) {
             throw new OidcException('Invalid authorization response. Please try logging in again.', level: 'warning');
         }
@@ -218,7 +218,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
         }
 
         $tokens = $response->json();
-        if (!$response->successful() || !is_array($tokens) || array_key_exists('error', $tokens)) {
+        if (! $response->successful() || ! is_array($tokens) || array_key_exists('error', $tokens)) {
             throw OidcException::provider(
                 'PowerSchool could not complete sign-in. Please try logging in again.',
                 is_array($tokens) ? $tokens : [],
@@ -248,7 +248,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     /**
      * Send the response after the user was authenticated.
      *
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      */
     protected function sendLoginResponse(Request $request, Authenticatable $user, Collection $data): RedirectResponse
     {
@@ -271,7 +271,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     /**
      * Gets the default attributes to be added for this user
      *
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      * @return array<string, mixed>
      */
     protected function getDefaultAttributes(Request $request, Collection $data): array
@@ -282,7 +282,7 @@ trait AuthenticatesUsingPowerSchoolWithOidc
     /**
      * The user has been authenticated.
      *
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      */
     protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
     {

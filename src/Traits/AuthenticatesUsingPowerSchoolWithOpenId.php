@@ -11,6 +11,10 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Pear\Net\Url2;
+use Pear\OpenId\Exceptions\OpenIdAssociationException;
+use Pear\OpenId\Exceptions\OpenIdException;
+use Pear\OpenId\Exceptions\OpenIdMessageException;
+use Pear\OpenId\Exceptions\StoreException;
 use Pear\OpenId\Extensions\AX;
 use Pear\OpenId\Extensions\OpenIdExtension;
 use Pear\OpenId\OpenId;
@@ -101,20 +105,20 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
      * Receives the data after successful authentication
      *
      * @throws ConfigurationException
-     * @throws \Pear\OpenId\Exceptions\OpenIdAssociationException
-     * @throws \Pear\OpenId\Exceptions\OpenIdException
-     * @throws \Pear\OpenId\Exceptions\OpenIdMessageException
-     * @throws \Pear\OpenId\Exceptions\StoreException
+     * @throws OpenIdAssociationException
+     * @throws OpenIdException
+     * @throws OpenIdMessageException
+     * @throws StoreException
      */
     public function login(Request $request): mixed
     {
-        if (!$this->authVerified($request)) {
+        if (! $this->authVerified($request)) {
             abort(403);
         }
 
         $data = $this->normalizeExchangedData($request);
 
-        if (!$data->has('usertype')) {
+        if (! $data->has('usertype')) {
             throw new UnableToDetectUserTypeException('PowerSchool did not sign a user type, or did not sign which attribute it is.');
         }
 
@@ -124,7 +128,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
         // If there is nothing configured for the user type
         // Don't authenticate and continue
-        if (!isset($config[$userType])) {
+        if (! isset($config[$userType])) {
             throw new ConfigurationException("User type '{$userType}' is not configured properly");
         }
 
@@ -149,7 +153,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
      * Send the response after the user was authenticated.
      * Returns whatever `authenticated()` returns, or a redirect.
      *
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      */
     protected function sendLoginResponse(Request $request, Authenticatable $user, Collection $data): mixed
     {
@@ -171,7 +175,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Gets the default attributes to be added for this user
      *
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      * @return array<string, mixed>
      */
     protected function getDefaultAttributes(Request $request, Collection $data): array
@@ -182,7 +186,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * The user has been authenticated.
      *
-     * @param Collection<string, mixed> $data
+     * @param  Collection<string, mixed>  $data
      */
     protected function authenticated(Request $request, Authenticatable $user, Collection $data): mixed
     {
@@ -194,17 +198,17 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
      * The request names the server that vouches for it, so that has to be PowerSchool.
      *
      * @throws ConfigurationException
-     * @throws \Pear\OpenId\Exceptions\OpenIdAssociationException
-     * @throws \Pear\OpenId\Exceptions\OpenIdException
-     * @throws \Pear\OpenId\Exceptions\OpenIdMessageException
-     * @throws \Pear\OpenId\Exceptions\StoreException
+     * @throws OpenIdAssociationException
+     * @throws OpenIdException
+     * @throws OpenIdMessageException
+     * @throws StoreException
      */
     protected function authVerified(Request $request): bool
     {
         $message = $this->openIdMessage($request);
 
         foreach (['openid.op_endpoint', 'openid.claimed_id', 'openid.identity'] as $field) {
-            if (!$this->isPowerSchoolUrl($message->get($field))) {
+            if (! $this->isPowerSchoolUrl($message->get($field))) {
                 return false;
             }
         }
@@ -223,9 +227,9 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
         $relyingParty->disableAssociations();
 
-        $url = $this->getVerifyRoute() . '?' . $this->queryString($request);
+        $url = $this->getVerifyRoute().'?'.$this->queryString($request);
 
-        return ($relyingParty->verify(new Url2($url), $message))->success();
+        return $relyingParty->verify(new Url2($url), $message)->success();
     }
 
     /**
@@ -264,14 +268,14 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     {
         // Deliberately strict: anything unusual, such as `https://school@other.com`, has no origin
         $origin = function (string $url): ?string {
-            if (!preg_match('~^(https?)://([a-z0-9._-]+)(?::(\d+))?(?:/|$)~iD', $url, $matches)) {
+            if (! preg_match('~^(https?)://([a-z0-9._-]+)(?::(\d+))?(?:/|$)~iD', $url, $matches)) {
                 return null;
             }
 
             $scheme = strtolower($matches[1]);
             $port = (int) ($matches[3] ?? ($scheme === 'https' ? 443 : 80));
 
-            return $scheme . '://' . strtolower($matches[2]) . ':' . $port;
+            return $scheme.'://'.strtolower($matches[2]).':'.$port;
         };
 
         $powerSchool = $origin($this->getPowerSchoolUrl());
@@ -307,11 +311,12 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
 
             if ($field === 'claimed_id') {
                 $data['openid_claimed_id'] = $value;
+
                 continue;
             }
 
             // Such as `ext1.value.dcid`
-            if (!preg_match('/^([^.]+)\.value\.([^.]+)$/D', $field, $matches)) {
+            if (! preg_match('/^([^.]+)\.value\.([^.]+)$/D', $field, $matches)) {
                 continue;
             }
 

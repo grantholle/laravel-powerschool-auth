@@ -23,6 +23,7 @@ use Orchestra\Testbench\TestCase;
 class PowerSchoolAuthTest extends TestCase
 {
     private TestOidcController $controller;
+
     private string $issuedNonce;
 
     protected function setUp(): void
@@ -47,7 +48,7 @@ class PowerSchoolAuthTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed> $input
+     * @param  array<string, mixed>  $input
      */
     private function request(array $input = []): Request
     {
@@ -105,7 +106,7 @@ class PowerSchoolAuthTest extends TestCase
     {
         $options = ['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => $bits];
         $key = openssl_pkey_new($options);
-        if (!$key) {
+        if (! $key) {
             $this->fail('Cannot create the test RSA key. Check OPENSSL_CONF.');
         }
 
@@ -714,10 +715,11 @@ class PowerSchoolAuthTest extends TestCase
 
     public function test_any_callable_can_resolve_the_user(): void
     {
-        $resolver = new class {
+        $resolver = new class
+        {
             /**
-             * @param Collection<string, mixed> $data
-             * @param array<string, mixed> $attributes
+             * @param  Collection<string, mixed>  $data
+             * @param  array<string, mixed>  $attributes
              */
             public function __invoke(Collection $data, string $model, array $attributes): GenericUser
             {

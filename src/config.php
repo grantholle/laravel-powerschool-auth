@@ -1,5 +1,8 @@
 <?php
 
+use App\Models\User;
+use GrantHolle\PowerSchool\Auth\Transformers\Lowercase;
+
 return [
 
     /*
@@ -68,7 +71,7 @@ return [
 
     'staff' => [
         'allowed' => true,
-        'model' => \App\Models\User::class,
+        'model' => User::class,
         'attributes' => [
             // These attributes are from OpenID 2.0
             'firstName' => 'first_name',
@@ -84,14 +87,14 @@ return [
             'openid_claimed_id' => 'openid_identity',
         ],
         'attribute_transformers' => [
-            'email' => \GrantHolle\PowerSchool\Auth\Transformers\Lowercase::class,
+            'email' => Lowercase::class,
         ],
         'redirectTo' => '',
     ],
 
     'guardian' => [
         'allowed' => true,
-        'model' => \App\Models\User::class,
+        'model' => User::class,
         'attributes' => [
             'firstName' => 'first_name',
             'lastName' => 'last_name',
@@ -104,14 +107,14 @@ return [
             'openid_claimed_id' => 'openid_identity',
         ],
         'attribute_transformers' => [
-            'email' => \GrantHolle\PowerSchool\Auth\Transformers\Lowercase::class,
+            'email' => Lowercase::class,
         ],
         'redirectTo' => '',
     ],
 
     'student' => [
         'allowed' => true,
-        'model' => \App\Models\User::class,
+        'model' => User::class,
         'attributes' => [
             'firstName' => 'first_name',
             'lastName' => 'last_name',
@@ -124,7 +127,7 @@ return [
             'openid_claimed_id' => 'openid_identity',
         ],
         'attribute_transformers' => [
-            'email' => \GrantHolle\PowerSchool\Auth\Transformers\Lowercase::class,
+            'email' => Lowercase::class,
         ],
         'redirectTo' => '',
     ],

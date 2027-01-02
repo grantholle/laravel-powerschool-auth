@@ -9,7 +9,7 @@ class PowerSchoolAuthServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->publishes([
-            __DIR__ . '/config.php' => config_path('powerschool-auth.php'),
+            __DIR__.'/config.php' => config_path('powerschool-auth.php'),
         ], ['config', 'powerschool-config']);
     }
 }

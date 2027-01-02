@@ -9,7 +9,7 @@ class TestGuardian extends GenericUser
     public static int $lookups = 0;
 
     /**
-     * @param array<string, mixed> $attributes
+     * @param  array<string, mixed>  $attributes
      */
     public static function firstOrNew(array $attributes): self
     {
