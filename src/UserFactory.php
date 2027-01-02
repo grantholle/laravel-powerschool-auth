@@ -3,6 +3,7 @@
 namespace GrantHolle\PowerSchool\Auth;
 
 use Closure;
+use GrantHolle\PowerSchool\Auth\Exceptions\ConfigurationException;
 use GrantHolle\PowerSchool\Auth\Exceptions\UnableToDetectUserTypeException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
@@ -60,6 +61,11 @@ class UserFactory
         $attributes = static::mapAttributes($config['identifying_attributes'] ?? [], $data, $config);
 
         $model = $config['model'] ?? '';
+
+        // Without a value to look for, `firstOrNew()` returns whichever user comes first
+        if (!static::$findUserResolver && collect($attributes)->every(fn ($value) => blank($value))) {
+            throw new ConfigurationException("PowerSchool sent none of the `identifying_attributes` for '{$userType}'.");
+        }
 
         $resolver = static::$findUserResolver ?:
             function (Collection $data, string $model, array $attributes) {

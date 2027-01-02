@@ -88,9 +88,15 @@ class PowerSchoolOpenIdTest extends TestCase
             'identity' => "{$server}/oid/guardian/1",
             'return_to' => url('/auth/powerschool/openid/verify'),
             'response_nonce' => gmdate('Y-m-d\TH:i:s\Z') . bin2hex(random_bytes(8)),
+            'ns.ext1' => 'http://openid.net/srv/ax/1.0',
+            'ext1.mode' => 'fetch_response',
+            'ext1.type.usertype' => 'http://powerschool.com/entity/type',
             'ext1.value.usertype' => 'guardian',
+            'ext1.type.dcid' => 'http://powerschool.com/entity/id',
             'ext1.value.dcid' => '55',
+            'ext1.type.studentids' => 'http://powerschool.com/entity/studentids',
             'ext1.value.studentids' => '{"id":"[1,2]"}',
+            'ext1.type.adminSchools' => 'http://powerschool.com/entity/adminSchools',
             'ext1.value.adminSchools' => '[100]',
             ...$changes,
         ];
@@ -201,6 +207,11 @@ class PowerSchoolOpenIdTest extends TestCase
         );
 
         $this->assertStringStartsWith("{$this->powerSchool()}/op?", $response->getTargetUrl());
+
+        $query = urldecode($response->getTargetUrl());
+        $this->assertStringContainsString('openid.ax.type.dcid=http://powerschool.com/entity/id&', $query);
+        $this->assertStringContainsString('openid.ax.type.usertype=http://powerschool.com/entity/type&', $query);
+        $this->assertStringContainsString('openid.ax.required=studentids,dcid,usertype,ref,email,', $query);
     }
 
     public function test_a_missing_server_address_stops_sign_in(): void
@@ -237,7 +248,10 @@ class PowerSchoolOpenIdTest extends TestCase
         return [
             'same name once PHP replaces the dots' => [['openid_ext1_value_dcid' => '777']],
             'another extension' => [['openid.ext2.value.dcid' => '777']],
-            'an extra attribute' => [['openid.ext1.value.usersDCID' => '777']],
+            'an extra attribute' => [[
+                'openid.ext1.type.usersDCID' => 'http://powerschool.com/entity/usersDCID',
+                'openid.ext1.value.usersDCID' => '777',
+            ]],
             'another claimed id' => [['x_openid_claimed_id' => 'https://school.test/oid/guardian/777']],
         ];
     }
@@ -246,6 +260,74 @@ class PowerSchoolOpenIdTest extends TestCase
     {
         $this->expectException(UnableToDetectUserTypeException::class);
         $this->login($this->assertion($this->powerSchool(), unsigned: ['ext1.value.usertype']));
+    }
+
+    public function test_values_are_named_by_their_type_and_not_their_label(): void
+    {
+        $this->login($this->assertion($this->powerSchool(), [
+            'ext1.type.usersDCID' => 'http://powerschool.com/entity/lastName',
+            'ext1.value.usersDCID' => '1',
+            'ext1.type.openid_claimed_id' => 'http://powerschool.com/entity/firstName',
+            'ext1.value.openid_claimed_id' => "{$this->powerSchool()}/oid/guardian/777",
+        ]));
+
+        $this->assertFalse($this->controller->data?->has('usersDCID'));
+        $this->assertSame('1', $this->controller->data->get('lastName'));
+        $this->assertSame("{$this->powerSchool()}/oid/guardian/1", data_get(auth()->user(), 'powerschool_id'));
+    }
+
+    /**
+     * @param array<string, string> $changes
+     * @param list<string> $unsigned
+     */
+    #[DataProvider('unknownTypes')]
+    public function test_values_without_a_known_signed_type_are_ignored(array $changes, array $unsigned): void
+    {
+        $this->login($this->assertion($this->powerSchool(), $changes, $unsigned));
+
+        $this->assertFalse($this->controller->data?->has('usersDCID'));
+    }
+
+    /**
+     * @return array<string, array{array<string, string>, list<string>}>
+     */
+    public static function unknownTypes(): array
+    {
+        $value = ['ext1.value.usersDCID' => '1'];
+
+        return [
+            'missing' => [$value, []],
+            'unknown' => [$value + ['ext1.type.usersDCID' => 'http://powerschool.com/entity/other'], []],
+            'unsigned' => [
+                $value + ['ext1.type.usersDCID' => 'http://powerschool.com/entity/usersDCID'], ['ext1.type.usersDCID'],
+            ],
+        ];
+    }
+
+    public function test_the_same_attribute_twice_is_refused(): void
+    {
+        $this->assertRefused($this->assertion($this->powerSchool(), [
+            'ext1.type.other' => 'http://powerschool.com/entity/id',
+            'ext1.value.other' => '777',
+        ]));
+    }
+
+    public function test_a_missing_identifying_attribute_is_refused(): void
+    {
+        $this->assertRefused($this->assertion($this->powerSchool(), ['ext1.type.dcid' => 'http://powerschool.com/entity/ref']));
+        $this->assertRefused($this->assertion($this->powerSchool(), ['ext1.value.dcid' => '']));
+    }
+
+    public function test_nobody_is_looked_up_without_an_identifying_value(): void
+    {
+        config(['powerschool-auth.guardian.identifying_attributes' => ['sub' => 'powerschool_id']]);
+
+        try {
+            $this->login($this->assertion($this->powerSchool()));
+            $this->fail('The sign-in was accepted.');
+        } catch (ConfigurationException) {
+            $this->assertSame(0, TestGuardian::$lookups);
+        }
     }
 
     public function test_the_required_fields_have_to_be_signed(): void
