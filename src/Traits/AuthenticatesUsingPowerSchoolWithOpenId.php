@@ -17,6 +17,29 @@ use Pear\OpenId\RelyingParty;
 trait AuthenticatesUsingPowerSchoolWithOpenId
 {
     /**
+     * The user data to ask for. The type says what a value is; the name is only a label
+     * that the user can change on the way to PowerSchool.
+     */
+    private const OPENID_ATTRIBUTES = [
+        'http://powerschool.com/entity/studentids' => 'studentids',
+        'http://powerschool.com/entity/id' => 'dcid',
+        'http://powerschool.com/entity/type' => 'usertype',
+        'http://powerschool.com/entity/ref' => 'ref',
+        'http://powerschool.com/entity/email' => 'email',
+        'http://powerschool.com/entity/firstName' => 'firstName',
+        'http://powerschool.com/entity/lastName' => 'lastName',
+        'http://powerschool.com/entity/districtName' => 'districtName',
+        'http://powerschool.com/entity/districtCustomerNumber' => 'districtCustomerNumber',
+        'http://powerschool.com/entity/districtState' => 'districtState',
+        'http://powerschool.com/entity/districtCountry' => 'districtCountry',
+        'http://powerschool.com/entity/schoolID' => 'schoolID',
+        'http://powerschool.com/entity/usersDCID' => 'usersDCID',
+        'http://powerschool.com/entity/teacherNumber' => 'teacherNumber',
+        'http://powerschool.com/entity/adminSchools' => 'adminSchools',
+        'http://powerschool.com/entity/teacherSchools' => 'teacherSchools',
+    ];
+
+    /**
      * The only server whose sign-ins are accepted
      */
     protected function getPowerSchoolUrl(): string
@@ -66,24 +89,11 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
         // Add all the extension fields for the request
         $ax = new AX(OpenIdExtension::REQUEST);
 
-        $ax->set('type.studentids', 'http://powerschool.com/entity/studentids');
-        $ax->set('type.dcid', 'http://powerschool.com/entity/id');
-        $ax->set('type.usertype', 'http://powerschool.com/entity/type');
-        $ax->set('type.ref', 'http://powerschool.com/entity/ref');
-        $ax->set('type.email', 'http://powerschool.com/entity/email');
-        $ax->set('type.firstName', 'http://powerschool.com/entity/firstName');
-        $ax->set('type.lastName', 'http://powerschool.com/entity/lastName');
-        $ax->set('type.districtName', 'http://powerschool.com/entity/districtName');
-        $ax->set('type.districtCustomerNumber', 'http://powerschool.com/entity/districtCustomerNumber');
-        $ax->set('type.districtState', 'http://powerschool.com/entity/districtState');
-        $ax->set('type.districtCountry', 'http://powerschool.com/entity/districtCountry');
-        $ax->set('type.schoolID', 'http://powerschool.com/entity/schoolID');
-        $ax->set('type.usersDCID', 'http://powerschool.com/entity/usersDCID');
-        $ax->set('type.teacherNumber', 'http://powerschool.com/entity/teacherNumber');
-        $ax->set('type.adminSchools', 'http://powerschool.com/entity/adminSchools');
-        $ax->set('type.teacherSchools', 'http://powerschool.com/entity/teacherSchools');
+        foreach (self::OPENID_ATTRIBUTES as $type => $name) {
+            $ax->set("type.{$name}", $type);
+        }
         $ax->set('mode', 'fetch_request');
-        $ax->set('required', 'studentids,dcid,usertype,ref,email,firstName,lastName,districtName,districtCustomerNumber,districtState,districtCountry,schoolID,usersDCID,teacherNumber,adminSchools,teacherSchools');
+        $ax->set('required', implode(',', self::OPENID_ATTRIBUTES));
 
         $authRequest->addExtension($ax);
 
@@ -110,7 +120,7 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
         $data = $this->normalizeExchangedData($request);
 
         if (!$data->has('usertype')) {
-            throw new UnableToDetectUserTypeException('PowerSchool did not sign a user type.');
+            throw new UnableToDetectUserTypeException('PowerSchool did not sign a user type, or did not sign which attribute it is.');
         }
 
         $userType = strtolower($data->get('usertype'));
@@ -128,6 +138,12 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
             !$config[$userType]['allowed']
         ) {
             return $this->sendNotAllowedResponse();
+        }
+
+        // The user can take attributes out of the request, which would match on fewer of them
+        $identifying = array_intersect(self::OPENID_ATTRIBUTES, array_keys($config[$userType]['identifying_attributes'] ?? []));
+        foreach ($identifying as $name) {
+            abort_if(blank($data->get($name)), 403);
         }
 
         $user = UserFactory::getUser($data, $this->getDefaultAttributes($request, $data));
@@ -289,15 +305,17 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
     /**
      * Normalizes the data that was received from PowerSchool.
      * Anything PowerSchool didn't sign is left out, since the user could have added it.
+     * Values are named by their signed type, since the user could have changed the labels.
      *
      * @return Collection<string, mixed>
      */
     protected function normalizeExchangedData(Request $request): Collection
     {
         $message = $this->openIdMessage($request);
+        $signed = $this->signedFields($message);
         $data = [];
 
-        foreach ($this->signedFields($message) as $field) {
+        foreach ($signed as $field) {
             $value = $message->get("openid.{$field}");
 
             if ($value === null) {
@@ -310,11 +328,21 @@ trait AuthenticatesUsingPowerSchoolWithOpenId
             }
 
             // Such as `ext1.value.dcid`
-            if (!preg_match('/^[^.]+\.value\.(.+)$/D', $field, $matches)) {
+            if (!preg_match('/^([^.]+)\.value\.([^.]+)$/D', $field, $matches)) {
                 continue;
             }
 
-            $key = $matches[1];
+            $typeField = "{$matches[1]}.type.{$matches[2]}";
+            $key = in_array($typeField, $signed, true)
+                ? self::OPENID_ATTRIBUTES[$message->get("openid.{$typeField}") ?? ''] ?? null
+                : null;
+
+            if ($key === null) {
+                continue;
+            }
+
+            // Two values for one attribute: no telling which is right
+            abort_if(array_key_exists($key, $data), 403);
 
             // Admin and teacher schools and guardian student ids need to be decoded
             if (in_array($key, ['adminSchools', 'teacherSchools', 'studentids'])) {

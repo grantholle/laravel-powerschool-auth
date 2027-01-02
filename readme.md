@@ -111,7 +111,9 @@ Use the [PowerSchool documentation](https://support.powerschool.com/developer/#/
 
 ### OpenID 2.0
 
-OpenID 2.0 also needs the address of your PowerSchool server. Set `POWERSCHOOL_ADDRESS` in your `.env`, or override `getPowerSchoolUrl()` in the controller if you keep it elsewhere. Sign-ins from any other server are refused, so the scheme, host and port must be the ones PowerSchool uses. User data that PowerSchool did not sign is ignored.
+OpenID 2.0 also needs the address of your PowerSchool server. Set `POWERSCHOOL_ADDRESS` in your `.env`, or override `getPowerSchoolUrl()` in the controller if you keep it elsewhere. Sign-ins from any other server are refused, so the scheme, host and port must be the ones PowerSchool uses. User data is ignored unless PowerSchool signed both the value and its type.
+
+The request for user data passes through the user's browser, so the user can take attributes out of it. Any attribute can therefore be missing from `$data`. Sign-in is refused if one of the `identifying_attributes` is missing or empty. If you look users up yourself with `UserFactory::findUserUsing()`, do the same: refuse the sign-in, and never fall back to another attribute, such as from `usersDCID` to `dcid`. Those are ids of different records, so one person's `dcid` can be another's `usersDCID`.
 
 First, let's make the OpenID 2.0 authentication controller:
 
